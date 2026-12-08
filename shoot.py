@@ -21,7 +21,7 @@ SHOT_DEFS = [
     ('1-cover.jpg', '?seed=20261208&shot=cover&freeze=1'),
     ('2-pass.jpg', '?seed=20261208&shot=pass&freeze=1'),
     ('3-goal.jpg', '?seed=20261208&shot=goal&freeze=1'),
-    ('4-tactics.jpg', '?seed=20261208&shot=tactics&freeze=1'),
+    ('4-penalty.jpg', '?seed=20261208&shot=penalty&freeze=1'),
 ]
 
 

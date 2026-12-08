@@ -5,6 +5,7 @@ import { MATCH_SECONDS, TEAMS, FORMATIONS, createRandom, clamp } from './config.
 export const SCREENS = {
   TITLE: 'title', SELECT: 'select', PLAY: 'play',
   GOAL: 'goal', FULLTIME: 'fulltime', TRAINING: 'training', PAUSED: 'paused',
+  PENALTY: 'penalty',
 };
 
 export function createPlayer(team, spec, x, y) {
@@ -46,6 +47,7 @@ export function createState(seed) {
     confetti: [],
     rain: [],
     train: { balls: 5, scored: 0, shot: 0, target: null },
+    pen: null, // penalty shootout state, created by startPenalty()
     message: '',
     messageTimer: 0,
     muted: false,

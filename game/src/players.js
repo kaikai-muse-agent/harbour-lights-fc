@@ -70,6 +70,9 @@ function drawPlayer(ctx, state, p) {
     ctx.moveTo(p.x, p.y - 30 + bob); ctx.lineTo(p.x - 7, p.y - 40 + bob); ctx.lineTo(p.x + 7, p.y - 40 + bob);
     ctx.closePath(); ctx.fill();
   }
+  // A spent player is visibly dimmed on the pitch as well as slower.
+  const spent = p.stamina < 30;
+  if (spent) ctx.globalAlpha = 0.62;
   // Dive pose for the keeper.
   let tilt = 0;
   if (p.dive > 0) tilt = p.diveX > 0 ? 0.9 : -0.9;
@@ -100,22 +103,34 @@ function drawPlayer(ctx, state, p) {
     ctx.beginPath(); ctx.moveTo(8, -6); ctx.lineTo(16, -20); ctx.stroke();
   }
   ctx.restore();
-  // Exhaustion marker: a spent player huffs (visible puff + amber bar).
-  if (p.tired && p.role !== 'GK') {
-    ctx.fillStyle = P.exhausted;
-    ctx.font = 'bold 10px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('SPENT', p.x, p.y - 48);
+  if (spent) ctx.globalAlpha = 1;
+  // Exhaustion marker: a spent player huffs (visible puff + amber bar),
+  // a tired one carries a TIRED tag — stamina you can see, not just a bar.
+  if (p.role !== 'GK') {
+    if (p.stamina < 30) {
+      ctx.fillStyle = P.exhausted;
+      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('SPENT', p.x, p.y - 48);
+    } else if (p.stamina < 60) {
+      ctx.fillStyle = P.tired;
+      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('TIRED', p.x, p.y - 48);
+    }
   }
-  // Name tag for the controlled player and the star striker.
-  if (p.controlled || p.name === 'Ash Corvin') {
-    ctx.fillStyle = 'rgba(10,18,32,0.75)';
-    ctx.font = 'bold 10px system-ui, sans-serif';
-    const label = `${p.num} ${p.name.toUpperCase()}`;
-    const wpx = ctx.measureText(label).width + 10;
-    ctx.fillRect(p.x - wpx / 2, p.y + 16, wpx, 14);
-    ctx.fillStyle = '#F4F7FF';
-    ctx.textAlign = 'center';
-    ctx.fillText(label, p.x, p.y + 26);
-  }
+  // Name tag under every player: all ten named players are readable on
+  // the pitch. The controlled player gets the full name; the rest get the
+  // surname, which is what a broadcast graphic shows.
+  const label = p.controlled
+    ? `${p.num} ${p.name.toUpperCase()}`
+    : (p.name.split(' ')[1] ?? p.name).toUpperCase();
+  ctx.fillStyle = p.controlled ? 'rgba(10,18,32,0.85)' : 'rgba(10,18,32,0.6)';
+  ctx.font = 'bold 10px system-ui, sans-serif';
+  const wpx = ctx.measureText(label).width + 10;
+  ctx.fillRect(p.x - wpx / 2, p.y + 16, wpx, 14);
+  ctx.fillStyle = p.controlled ? '#FFFFFF' : '#DCE6F5';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, p.x, p.y + 23);
 }

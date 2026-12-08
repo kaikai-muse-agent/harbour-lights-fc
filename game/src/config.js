@@ -65,6 +65,7 @@ export const FORMATIONS = [
 export const MODES = [
   { id: 'quick', name: 'QUICK MATCH', blurb: '2 minutes, Harbour Lights vs Tidebreak, first to the whistle.' },
   { id: 'training', name: 'TRAINING', blurb: 'Shooting practice at Lantern Quay — five balls, moving keeper.' },
+  { id: 'penalty', name: 'PENALTY SHOOTOUT', blurb: 'Five rounds each at Lantern Quay — level after five means sudden death.' },
 ];
 
 export const DIFFICULTIES = [

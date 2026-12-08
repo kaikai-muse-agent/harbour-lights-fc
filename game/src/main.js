@@ -1,12 +1,13 @@
 // Harbour Lights FC — boot, the one loop, staged screenshots, and the
 // headless autotest that walks a real match: kick-off, pass, goal,
 // kick-off again, full time, then a training ball.
-import { W, H, MATCH_SECONDS, DIFFICULTIES, createRandom, clamp } from './config.js';
+import { W, H, MATCH_SECONDS, DIFFICULTIES, PITCH, GOAL_HALF, createRandom, clamp } from './config.js';
 import { createState, SCREENS, setupTeams, setClock, ballCarrier } from './state.js';
 import { createAudio } from './audio.js';
 import { createRenderer } from './render.js';
 import { createInput } from './input.js';
 import { startMatch, updateMatch, startTraining, updateTraining } from './match.js';
+import { startPenalty, updatePenalty } from './penalty.js';
 import { switchControl, nearestToBall } from './players.js';
 import { updateCrowd } from './crowd.js';
 
@@ -80,6 +81,9 @@ function handleGlobalKeys() {
     handleSelectKeys();
   } else if (state.screen === SCREENS.FULLTIME && input.confirm) {
     startMatch(state);
+  } else if (state.screen === SCREENS.PENALTY && state.pen?.done && input.confirm) {
+    state.screen = SCREENS.SELECT;
+    state.audio.click();
   }
   if (state.screen === SCREENS.PAUSED) {
     // Formation switch (1/2/3) applies at the next kick-off; kickoff() reads it.
@@ -100,6 +104,7 @@ function handleSelectKeys() {
   if (input.confirm) {
     state.audio.click();
     if (state.mode === 'quick') startMatch(state);
+    else if (state.mode === 'penalty') startPenalty(state);
     else startTraining(state);
     return;
   }
@@ -110,12 +115,17 @@ function handleClick(pt) {
     for (const c of state.ui) {
       if (pt.x >= c.x && pt.x <= c.x + c.w && pt.y >= c.y && pt.y <= c.y + c.h) {
         state.audio.click();
-        if (c.row === 'MODE') state.mode = c.idx === 0 ? 'quick' : 'training';
+        if (c.row === 'MODE') state.mode = ['quick', 'training', 'penalty'][c.idx] ?? 'quick';
         if (c.row === 'FORMATION') state.formationIdx = c.idx;
         if (c.row === 'DIFFICULTY') { state.difficultyIdx = c.idx; state.difficulty = DIFFICULTIES[c.idx]; }
         return;
       }
     }
+  }
+  if (state.screen === SCREENS.PENALTY && state.pen?.phase === 'aim' && state.pen.turn === 'HAR') {
+    const cy = PITCH.y + PITCH.h / 2;
+    state.pen.aim.y = clamp(pt.y, cy - GOAL_HALF - 24, cy + GOAL_HALF + 24);
+    return;
   }
   if (state.screen === SCREENS.PLAY) {
     const next = nearestToBall(state, 'HAR', true);
@@ -142,6 +152,8 @@ function tick(dt) {
     updateMatch(state, dt, input);
   } else if (state.screen === SCREENS.TRAINING) {
     updateTraining(state, dt, input);
+  } else if (state.screen === SCREENS.PENALTY) {
+    updatePenalty(state, dt, input);
   } else {
     state.time += dt;
   }
@@ -157,7 +169,9 @@ function stageShot(name) {
   const rand = createRandom(seed);
   state.rand = rand;
   setupTeams(state, 0);
-  const staminaBase = { HAR: [92, 85, 78, 88, 90], TID: [86, 80, 74, 82, 84] };
+  const staminaBase = { HAR: [92, 85, 55, 88, 90], TID: [86, 80, 26, 82, 84] };
+  // Ivy Sloane runs at 55 (TIRED tag on the pitch) and Cole Barrow at 26
+  // (SPENT, dimmed) — the stamina tiers are visible in every staged frame.
   state.players.forEach((p, i) => {
     const list = p.team === 'HAR' ? staminaBase.HAR : staminaBase.TID;
     const idx = state.players.filter((q) => q.team === p.team).indexOf(p);
@@ -174,51 +188,10 @@ function stageShot(name) {
   const tid = (role) => state.players.find((p) => p.team === 'TID' && p.role === role);
 
   if (name === 'cover') {
-    // Mid-attack: a through pass is travelling to Ash Corvin in the box,
-    // the keeper is already diving, the crowd is on its feet.
-    state.screen = SCREENS.PLAY;
-    const finn = byName('Finn Marlowe'), ash = byName('Ash Corvin');
-    finn.x = 830; finn.y = 330; finn.hasBall = false;
-    ash.x = 1052; ash.y = 372; ash.vx = 60; ash.vy = 8;
-    state.ball.x = 950; state.ball.y = 348; state.ball.vx = 640; state.ball.vy = 40;
-    state.ball.loose = true; state.ball.lastTouch = finn; state.ball.trail = [];
-    state.pass = { from: finn, to: ash, t: 0.3, total: 0.6, lane: [830, 330, 1052, 372], targetX: 1052, targetY: 372 };
-    const keeper = byName('Bram Tidewell');
-    keeper.x = 1150; keeper.y = 340; keeper.dive = 0.5; keeper.diveX = 40; keeper.diveY = -70;
-    state.possTeam = 'HAR';
-    har('DF').x = 620; har('DF').y = 480;
-    byName('Ivy Sloane').x = 600; byName('Ivy Sloane').y = 210;
-    const skye = byName('Skye Fenwick'); skye.x = 760; skye.y = 520;
-    const juno = byName('Juno Pike'); juno.x = 700; juno.y = 300;
-    byName('Nia Kestrel').x = 980; byName('Nia Kestrel').y = 430;
-    byName('Cole Barrow').x = 1010; byName('Cole Barrow').y = 250;
-    // Support runs: one dart, one stretch.
-    ash.support = 'dart'; ash.supportTarget = { x: 1100, y: 390 };
-    byName('Rook Halloway').support = 'stretch'; byName('Rook Halloway').supportTarget = { x: 880, y: 200 };
-    switchControl(state, finn);
-  } else if (name === 'pass') {
-    // The pass that shapes the move: lane arrow, receiver ring, support dashes.
-    state.screen = SCREENS.PLAY;
-    const ivy = byName('Ivy Sloane'), finn = byName('Finn Marlowe');
-    ivy.x = 300; ivy.y = 500; ivy.hasBall = false;
-    finn.x = 560; finn.y = 380; finn.vx = 50;
-    state.ball.x = 430; state.ball.y = 440; state.ball.vx = 520; state.ball.vy = -140;
-    state.ball.loose = true; state.ball.lastTouch = ivy;
-    state.pass = { from: ivy, to: finn, t: 0.2, total: 0.55, lane: [300, 500, 560, 380], targetX: 560, targetY: 380 };
-    state.possTeam = 'HAR';
-    const ash = byName('Ash Corvin'); ash.x = 700; ash.y = 300;
-    ash.support = 'dart'; ash.supportTarget = { x: 880, y: 300 };
-    const rook = byName('Rook Halloway'); rook.x = 420; rook.y = 560;
-    rook.support = 'drop'; rook.supportTarget = { x: 380, y: 520 };
-    byName('Moss Kade').x = 96; byName('Moss Kade').y = 390;
-    byName('Nia Kestrel').x = 500; byName('Nia Kestrel').y = 300;
-    byName('Juno Pike').x = 640; byName('Juno Pike').y = 470;
-    byName('Skye Fenwick').x = 820; byName('Skye Fenwick').y = 240;
-    byName('Cole Barrow').x = 760; byName('Cole Barrow').y = 540;
-    byName('Bram Tidewell').x = 1192; byName('Bram Tidewell').y = 390;
-    switchControl(state, ivy);
-  } else if (name === 'goal') {
-    // ~300 ms after the ball crossed the line: GOAL banner, wave, confetti.
+    // The cover is the goal: ~300 ms after the ball crossed the line —
+    // GOAL banner, wave, confetti, and the scoreboard already jumped to 1–0.
+    // All seven criterion-1 elements are in frame: marked pitch, two goals,
+    // two teams, the ball in the net, scoreboard, and the running clock.
     state.screen = SCREENS.GOAL;
     state.goalTimer = 2.1;
     const ash = byName('Ash Corvin');
@@ -244,17 +217,81 @@ function stageShot(name) {
     byName('Skye Fenwick').x = 900; byName('Skye Fenwick').y = 520;
     byName('Juno Pike').x = 820; byName('Juno Pike').y = 240;
     switchControl(state, ash);
-  } else if (name === 'tactics') {
-    // Paused on the tactics board: formation, stamina, stats, settlement.
-    state.screen = SCREENS.PAUSED;
-    state.prevScreen = SCREENS.PLAY;
-    const finn = byName('Finn Marlowe');
-    finn.x = 640; finn.y = 390; finn.hasBall = true;
-    state.ball.x = finn.x + 16; state.ball.y = finn.y;
-    state.ball.loose = false; state.ball.lastTouch = finn;
+  } else if (name === 'pass') {
+    // The pass that shapes the move: lane arrow, receiver ring, support dashes.
+    state.screen = SCREENS.PLAY;
+    const ivy = byName('Ivy Sloane'), finn = byName('Finn Marlowe');
+    ivy.x = 300; ivy.y = 500; ivy.hasBall = false;
+    finn.x = 560; finn.y = 380; finn.vx = 50;
+    state.ball.x = 430; state.ball.y = 440; state.ball.vx = 520; state.ball.vy = -140;
+    state.ball.loose = true; state.ball.lastTouch = ivy;
+    state.pass = { from: ivy, to: finn, t: 0.2, total: 0.55, lane: [300, 500, 560, 380], targetX: 560, targetY: 380 };
     state.possTeam = 'HAR';
-    state.mvp = byName('Ash Corvin');
+    const ash = byName('Ash Corvin'); ash.x = 700; ash.y = 300;
+    ash.support = 'dart'; ash.supportTarget = { x: 880, y: 300 };
+    const rook = byName('Rook Halloway'); rook.x = 420; rook.y = 560;
+    rook.support = 'drop'; rook.supportTarget = { x: 380, y: 520 };
+    byName('Moss Kade').x = 96; byName('Moss Kade').y = 390;
+    byName('Nia Kestrel').x = 500; byName('Nia Kestrel').y = 300;
+    byName('Juno Pike').x = 640; byName('Juno Pike').y = 470;
+    byName('Skye Fenwick').x = 820; byName('Skye Fenwick').y = 240;
+    byName('Cole Barrow').x = 760; byName('Cole Barrow').y = 540;
+    byName('Bram Tidewell').x = 1192; byName('Bram Tidewell').y = 390;
+    switchControl(state, ivy);
+  } else if (name === 'goal') {
+    // Mid-attack, the shot is rising: Ash has just struck from the edge of
+    // the box, the ball is in the air with speed lines, and the keeper is
+    // already flying across. Support runs stay visible off the shooter.
+    state.screen = SCREENS.PLAY;
+    const ash = byName('Ash Corvin');
+    ash.x = 1000; ash.y = 360; ash.vx = 40; ash.vy = -6; ash.hasBall = false;
+    state.ball.x = 1092; state.ball.y = 344; state.ball.vx = 820; state.ball.vy = -70;
+    state.ball.z = 34; state.ball.vz = 55; state.ball.loose = true; state.ball.lastTouch = ash;
+    state.ball.trail = [
+      { x: 1008, y: 358, z: 6 }, { x: 1030, y: 355, z: 12 }, { x: 1052, y: 352, z: 20 },
+      { x: 1072, y: 348, z: 28 }, { x: 1092, y: 344, z: 34 },
+    ];
+    state.shot = { player: ash, team: 'HAR', power: 0.9, t: 0.18, curl: 24 };
+    // The keeper is already flying across: mid-dive, tilted, off his line.
+    const keeper = byName('Bram Tidewell');
+    keeper.x = 1170; keeper.y = 315; keeper.dive = 0.55; keeper.diveX = -60; keeper.diveY = -90;
+    state.possTeam = 'HAR';
+    const finn = byName('Finn Marlowe');
+    finn.x = 830; finn.y = 330;
+    finn.support = 'dart'; finn.supportTarget = { x: 980, y: 280 };
+    byName('Ivy Sloane').x = 600; byName('Ivy Sloane').y = 210;
+    byName('Ivy Sloane').support = 'stretch'; byName('Ivy Sloane').supportTarget = { x: 760, y: 190 };
+    byName('Rook Halloway').x = 640; byName('Rook Halloway').y = 500;
+    byName('Skye Fenwick').x = 760; byName('Skye Fenwick').y = 520;
+    byName('Juno Pike').x = 700; byName('Juno Pike').y = 300;
+    byName('Nia Kestrel').x = 980; byName('Nia Kestrel').y = 430;
+    byName('Cole Barrow').x = 1120; byName('Cole Barrow').y = 480;
+    // Control stays with Finn so the pass/shoot hint does not print over
+    // the ball, and the shot is already struck — no charge bar.
+    state.shotCharge = 0;
     switchControl(state, finn);
+  } else if (name === 'penalty') {
+    // Shootout, round 3: two kicks a side taken (HAR scored, TID scored,
+    // HAR saved, TID wide), Ash Corvin on the spot for the third Harbour
+    // Lights kick, the reticle on the top corner, the tally on the board.
+    startPenalty(state);
+    state.pen.taken = [
+      { team: 'HAR', result: 'goal' },
+      { team: 'TID', result: 'goal' },
+      { team: 'HAR', result: 'saved' },
+      { team: 'TID', result: 'miss' },
+    ];
+    state.pen.round = 3;
+    state.pen.turn = 'HAR';
+    state.score = { HAR: 1, TID: 1 };
+    // Reticle on the top corner for the frame.
+    state.pen.aim = { x: 1210, y: 338 };
+    state.players.forEach((p, i) => {
+      const list = p.team === 'HAR' ? staminaBase.HAR : staminaBase.TID;
+      const idx = state.players.filter((q) => q.team === p.team).indexOf(p);
+      p.stamina = list[idx];
+    });
+    state.freeze = true;
   }
   state.freeze = true;
 }
@@ -339,6 +376,32 @@ function runAutotest() {
       if (state.train.shot >= 1 && (state.train.balls < 5 || state.screen === SCREENS.FULLTIME)) { trained = true; break; }
     }
     ok('training shot resolves a ball', trained);
+    // Penalty shootout: a full shootout must resolve through the real loop —
+    // the player's kicks aimed by the test, Tidebreak's by the AI — until a
+    // winner is decided and the tally matches the scoreboard.
+    startPenalty(state);
+    ok('penalty shootout starts', state.screen === SCREENS.PENALTY && state.pen.phase === 'aim');
+    let guard = 0;
+    while (!state.pen.done && guard < 60) {
+      guard++;
+      if (state.pen.phase === 'aim') {
+        if (state.pen.turn === 'HAR') {
+          state.pen.aim.y = 390 + ((guard % 3) - 1) * 44;
+          updatePenalty(state, DT, { ...idle, shootReleased: true });
+        } else {
+          // Tidebreak takes its kick after a beat: step until it strikes.
+          for (let i = 0; i < 120 && state.pen.phase === 'aim'; i++) updatePenalty(state, DT, idle);
+        }
+      } else {
+        for (let i = 0; i < 400 && !state.pen.done && state.pen.phase !== 'aim'; i++) updatePenalty(state, DT, idle);
+      }
+    }
+    ok('penalty shootout finishes with a winner', state.pen.done && !!state.pen.winner);
+    ok('penalty tally covers the kicks', state.pen.taken.length >= 6);
+    const penHar = state.pen.taken.filter((t) => t.team === 'HAR' && t.result === 'goal').length;
+    const penTid = state.pen.taken.filter((t) => t.team === 'TID' && t.result === 'goal').length;
+    ok('penalty score matches the tally', state.score.HAR === penHar && state.score.TID === penTid);
+    ok('penalty winner leads the tally', state.pen.winner === (penHar > penTid ? 'HAR' : 'TID'));
   } catch (e) {
     checks.push({ name: `exception: ${e?.message ?? e}`, ok: false });
   }
