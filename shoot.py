@@ -19,9 +19,9 @@ PORT = 8902
 
 SHOT_DEFS = [
     ('1-cover.jpg', '?seed=20261208&shot=cover&freeze=1'),
-    ('2-pass.jpg', '?seed=20261208&shot=pass&freeze=1'),
-    ('3-goal.jpg', '?seed=20261208&shot=goal&freeze=1'),
-    ('4-penalty.jpg', '?seed=20261208&shot=penalty&freeze=1'),
+    ('2-play.jpg', '?seed=20261208&shot=pass&freeze=1'),
+    ('3-halftime.jpg', '?seed=20261208&shot=halftime&freeze=1'),
+    ('4-cup.jpg', '?seed=20261208&shot=cup&freeze=1'),
 ]
 
 

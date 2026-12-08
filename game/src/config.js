@@ -1,12 +1,13 @@
 // Harbour Lights FC vs Tidebreak Rovers — constants, teams, formations, modes.
-// A rainy-night 5v5 arcade football game: 2-minute matches, free-physics ball,
-// passing / pressing / shooting / stamina, support runs, a reacting crowd.
-
+// A rainy-night 7v7 arcade football game: two 60-second halves, free-physics
+// ball, passing / pressing / shooting / stamina, support runs, live xG, and
+// the four-team Harbor Cup. Cup sides live in cup.js.
 export const W = 1280, H = 720;
 // Pitch on screen: x 70..1210, y 130..650. Goals sit on the short ends.
 export const PITCH = { x: 70, y: 130, w: 1140, h: 520 };
 export const GOAL_HALF = 70; // goal-mouth half height, pitch-local
-export const MATCH_SECONDS = 120;
+export const MATCH_SECONDS = 120; // two halves of HALF_SECONDS
+export const HALF_SECONDS = 60;
 export const BALL_R = 7;
 export const PLAYER_R = 13;
 
@@ -35,7 +36,9 @@ export const TEAMS = {
       { num: 1, name: 'Moss Kade', role: 'GK', trait: 'Shot-stopper' },
       { num: 4, name: 'Rook Halloway', role: 'DF', trait: 'Interceptor' },
       { num: 3, name: 'Ivy Sloane', role: 'DF', trait: 'Long passer' },
+      { num: 6, name: 'Wren Alder', role: 'MF', trait: 'Box-to-box runner' },
       { num: 8, name: 'Finn Marlowe', role: 'MF', trait: 'Playmaker' },
+      { num: 10, name: 'Kai Bramble', role: 'FW', trait: 'Poacher' },
       { num: 9, name: 'Ash Corvin', role: 'FW', trait: 'Long-range finisher' },
     ],
   },
@@ -47,6 +50,8 @@ export const TEAMS = {
       { num: 1, name: 'Bram Tidewell', role: 'GK', trait: 'Shot-stopper' },
       { num: 5, name: 'Nia Kestrel', role: 'DF', trait: 'Tackler' },
       { num: 2, name: 'Cole Barrow', role: 'DF', trait: 'Aerial threat' },
+      { num: 4, name: 'Tamsin Vale', role: 'DF', trait: 'Ball-winner' },
+      { num: 6, name: 'Orin Slade', role: 'MF', trait: 'Engine room' },
       { num: 7, name: 'Juno Pike', role: 'MF', trait: 'Through-ball specialist' },
       { num: 11, name: 'Skye Fenwick', role: 'FW', trait: 'Pace' },
     ],
@@ -54,18 +59,19 @@ export const TEAMS = {
 };
 
 export const FORMATIONS = [
-  { id: 'attack', name: '2-1-1 ATTACK', blurb: 'Two at the back, one creator, one finisher up top.',
-    spots: [[0.05, 0.50], [0.22, 0.28], [0.22, 0.72], [0.48, 0.50], [0.72, 0.50]] },
-  { id: 'balance', name: '1-2-1 BALANCE', blurb: 'A flat midfield pair that can swing either way.',
-    spots: [[0.05, 0.50], [0.20, 0.50], [0.45, 0.30], [0.45, 0.70], [0.70, 0.50]] },
-  { id: 'press', name: '1-1-2 PRESS', blurb: 'Two strikers high, hunt the ball in pairs.',
-    spots: [[0.05, 0.50], [0.20, 0.50], [0.45, 0.50], [0.68, 0.30], [0.68, 0.70]] },
+  { id: 'attack', name: '2-3-1 ATTACK', blurb: 'Two at the back, a midfield three, one finisher up top.',
+    spots: [[0.05, 0.50], [0.22, 0.26], [0.22, 0.74], [0.44, 0.24], [0.44, 0.50], [0.44, 0.76], [0.70, 0.50]] },
+  { id: 'balance', name: '3-2-1 BALANCE', blurb: 'A back three, a midfield pair, one striker to feed.',
+    spots: [[0.05, 0.50], [0.20, 0.24], [0.20, 0.50], [0.20, 0.76], [0.46, 0.32], [0.46, 0.68], [0.70, 0.50]] },
+  { id: 'press', name: '2-2-2 PRESS', blurb: 'Two strikers high, hunt the ball in pairs.',
+    spots: [[0.05, 0.50], [0.20, 0.30], [0.20, 0.70], [0.44, 0.30], [0.44, 0.70], [0.68, 0.30], [0.68, 0.70]] },
 ];
 
 export const MODES = [
-  { id: 'quick', name: 'QUICK MATCH', blurb: '2 minutes, Harbour Lights vs Tidebreak, first to the whistle.' },
+  { id: 'quick', name: 'QUICK MATCH', blurb: 'Two halves, Harbour Lights vs Tidebreak, first to the whistle.' },
   { id: 'training', name: 'TRAINING', blurb: 'Shooting practice at Lantern Quay — five balls, moving keeper.' },
   { id: 'penalty', name: 'PENALTY SHOOTOUT', blurb: 'Five rounds each at Lantern Quay — level after five means sudden death.' },
+  { id: 'cup', name: 'HARBOR CUP', blurb: 'Four teams, one rainy night — win the semi, then lift the cup in the final.' },
 ];
 
 export const DIFFICULTIES = [

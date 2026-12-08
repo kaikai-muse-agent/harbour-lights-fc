@@ -1,13 +1,14 @@
 // Harbour Lights FC — boot, the one loop, staged screenshots, and the
 // headless autotest that walks a real match: kick-off, pass, goal,
 // kick-off again, full time, then a training ball.
-import { W, H, MATCH_SECONDS, DIFFICULTIES, PITCH, GOAL_HALF, createRandom, clamp } from './config.js';
+import { W, H, HALF_SECONDS, DIFFICULTIES, MODES, PITCH, GOAL_HALF, createRandom, clamp } from './config.js';
 import { createState, SCREENS, setupTeams, setClock, ballCarrier } from './state.js';
 import { createAudio } from './audio.js';
 import { createRenderer } from './render.js';
 import { createInput } from './input.js';
-import { startMatch, updateMatch, startTraining, updateTraining } from './match.js';
+import { startMatch, updateMatch, startTraining, updateTraining, startSecondHalf, startCupMatch } from './match.js';
 import { startPenalty, updatePenalty } from './penalty.js';
+import { startCup, nextCupFixture } from './cup.js';
 import { switchControl, nearestToBall } from './players.js';
 import { updateCrowd } from './crowd.js';
 
@@ -79,6 +80,12 @@ function handleGlobalKeys() {
     input.clearClick();
   } else if (state.screen === SCREENS.SELECT) {
     handleSelectKeys();
+  } else if (state.screen === SCREENS.HALFTIME && input.confirm) {
+    startSecondHalf(state);
+  } else if (state.screen === SCREENS.CUP && input.confirm) {
+    const entry = nextCupFixture(state);
+    if (entry) { startCupMatch(state, entry); state.audio.click(); }
+    else { state.screen = SCREENS.SELECT; state.audio.click(); }
   } else if (state.screen === SCREENS.FULLTIME && input.confirm) {
     startMatch(state);
   } else if (state.screen === SCREENS.PENALTY && state.pen?.done && input.confirm) {
@@ -105,17 +112,25 @@ function handleSelectKeys() {
     state.audio.click();
     if (state.mode === 'quick') startMatch(state);
     else if (state.mode === 'penalty') startPenalty(state);
+    else if (state.mode === 'cup') startCup(state);
     else startTraining(state);
     return;
   }
 }
 
 function handleClick(pt) {
+  if (state.screen === SCREENS.HALFTIME) { startSecondHalf(state); return; }
+  if (state.screen === SCREENS.CUP) {
+    const entry = nextCupFixture(state);
+    if (entry) startCupMatch(state, entry);
+    else state.screen = SCREENS.SELECT;
+    return;
+  }
   if (state.screen === SCREENS.SELECT && state.ui) {
     for (const c of state.ui) {
       if (pt.x >= c.x && pt.x <= c.x + c.w && pt.y >= c.y && pt.y <= c.y + c.h) {
         state.audio.click();
-        if (c.row === 'MODE') state.mode = ['quick', 'training', 'penalty'][c.idx] ?? 'quick';
+        if (c.row === 'MODE') state.mode = (MODES[c.idx] ?? MODES[0]).id;
         if (c.row === 'FORMATION') state.formationIdx = c.idx;
         if (c.row === 'DIFFICULTY') { state.difficultyIdx = c.idx; state.difficulty = DIFFICULTIES[c.idx]; }
         return;
@@ -169,7 +184,7 @@ function stageShot(name) {
   const rand = createRandom(seed);
   state.rand = rand;
   setupTeams(state, 0);
-  const staminaBase = { HAR: [92, 85, 55, 88, 90], TID: [86, 80, 26, 82, 84] };
+  const staminaBase = { HAR: [92, 85, 55, 88, 86, 93, 90], TID: [86, 80, 26, 82, 84, 79, 88] };
   // Ivy Sloane runs at 55 (TIRED tag on the pitch) and Cole Barrow at 26
   // (SPENT, dimmed) — the stamina tiers are visible in every staged frame.
   state.players.forEach((p, i) => {
@@ -181,6 +196,7 @@ function stageShot(name) {
   setClock(state, 68);
   state.stats.HAR = { passes: 17, passesOk: 14, shots: 5, onTarget: 3, goals: 1, possession: 41, tackles: 6, distance: 0 };
   state.stats.TID = { passes: 15, passesOk: 11, shots: 3, onTarget: 1, goals: 0, possession: 33, tackles: 5, distance: 0 };
+  state.xg = { HAR: 0.87, TID: 0.42 };
   state.goalsBy = { 'Ash Corvin': 1 };
   state.assists = { 'Finn Marlowe': 1 };
   const byName = (n) => state.players.find((p) => p.name === n);
@@ -212,13 +228,15 @@ function stageShot(name) {
     const keeper = byName('Bram Tidewell');
     keeper.x = 1160; keeper.y = 440; keeper.dive = 0.3; keeper.diveX = 0; keeper.diveY = 60;
     byName('Finn Marlowe').x = 980; byName('Finn Marlowe').y = 300;
-    byName('Ivy Sloane').x = 700; byName('Ivy Sloane').y = 220;
+    byName('Ivy Sloane').x = 780; byName('Ivy Sloane').y = 560;
     byName('Rook Halloway').x = 640; byName('Rook Halloway').y = 500;
     byName('Skye Fenwick').x = 900; byName('Skye Fenwick').y = 520;
     byName('Juno Pike').x = 820; byName('Juno Pike').y = 240;
     switchControl(state, ash);
   } else if (name === 'pass') {
-    // The pass that shapes the move: lane arrow, receiver ring, support dashes.
+    // 7v7, the move in full flow: Ivy's pass travelling to Finn, Ash
+    // darting in behind, Kai stretching the far side, Wren dropping short —
+    // four support runs on show at once.
     state.screen = SCREENS.PLAY;
     const ivy = byName('Ivy Sloane'), finn = byName('Finn Marlowe');
     ivy.x = 300; ivy.y = 500; ivy.hasBall = false;
@@ -229,74 +247,54 @@ function stageShot(name) {
     state.possTeam = 'HAR';
     const ash = byName('Ash Corvin'); ash.x = 700; ash.y = 300;
     ash.support = 'dart'; ash.supportTarget = { x: 880, y: 300 };
+    const kai = byName('Kai Bramble'); kai.x = 700; kai.y = 520;
+    kai.support = 'stretch'; kai.supportTarget = { x: 900, y: 560 };
+    const wren = byName('Wren Alder'); wren.x = 430; wren.y = 300;
+    wren.support = 'drop'; wren.supportTarget = { x: 380, y: 330 };
     const rook = byName('Rook Halloway'); rook.x = 420; rook.y = 560;
     rook.support = 'drop'; rook.supportTarget = { x: 380, y: 520 };
     byName('Moss Kade').x = 96; byName('Moss Kade').y = 390;
     byName('Nia Kestrel').x = 500; byName('Nia Kestrel').y = 300;
+    byName('Tamsin Vale').x = 620; byName('Tamsin Vale').y = 560;
+    byName('Cole Barrow').x = 760; byName('Cole Barrow').y = 540;
+    byName('Orin Slade').x = 660; byName('Orin Slade').y = 420;
     byName('Juno Pike').x = 640; byName('Juno Pike').y = 470;
     byName('Skye Fenwick').x = 820; byName('Skye Fenwick').y = 240;
-    byName('Cole Barrow').x = 760; byName('Cole Barrow').y = 540;
     byName('Bram Tidewell').x = 1192; byName('Bram Tidewell').y = 390;
     switchControl(state, ivy);
-  } else if (name === 'goal') {
-    // Mid-attack, the shot is rising: Ash has just struck from the edge of
-    // the box, the ball is in the air with speed lines, and the keeper is
-    // already flying across. Support runs stay visible off the shooter.
-    state.screen = SCREENS.PLAY;
-    const ash = byName('Ash Corvin');
-    ash.x = 1000; ash.y = 360; ash.vx = 40; ash.vy = -6; ash.hasBall = false;
-    state.ball.x = 1092; state.ball.y = 344; state.ball.vx = 820; state.ball.vy = -70;
-    state.ball.z = 34; state.ball.vz = 55; state.ball.loose = true; state.ball.lastTouch = ash;
-    state.ball.trail = [
-      { x: 1008, y: 358, z: 6 }, { x: 1030, y: 355, z: 12 }, { x: 1052, y: 352, z: 20 },
-      { x: 1072, y: 348, z: 28 }, { x: 1092, y: 344, z: 34 },
-    ];
-    state.shot = { player: ash, team: 'HAR', power: 0.9, t: 0.18, curl: 24 };
-    // The keeper is already flying across: mid-dive, tilted, off his line.
-    const keeper = byName('Bram Tidewell');
-    keeper.x = 1170; keeper.y = 315; keeper.dive = 0.55; keeper.diveX = -60; keeper.diveY = -90;
-    state.possTeam = 'HAR';
-    const finn = byName('Finn Marlowe');
-    finn.x = 830; finn.y = 330;
-    finn.support = 'dart'; finn.supportTarget = { x: 980, y: 280 };
-    byName('Ivy Sloane').x = 600; byName('Ivy Sloane').y = 210;
-    byName('Ivy Sloane').support = 'stretch'; byName('Ivy Sloane').supportTarget = { x: 760, y: 190 };
-    byName('Rook Halloway').x = 640; byName('Rook Halloway').y = 500;
-    byName('Skye Fenwick').x = 760; byName('Skye Fenwick').y = 520;
-    byName('Juno Pike').x = 700; byName('Juno Pike').y = 300;
-    byName('Nia Kestrel').x = 980; byName('Nia Kestrel').y = 430;
-    byName('Cole Barrow').x = 1120; byName('Cole Barrow').y = 480;
-    // Control stays with Finn so the pass/shoot hint does not print over
-    // the ball, and the shot is already struck — no charge bar.
-    state.shotCharge = 0;
-    switchControl(state, finn);
-  } else if (name === 'penalty') {
-    // Shootout, round 3: two kicks a side taken (HAR scored, TID scored,
-    // HAR saved, TID wide), Ash Corvin on the spot for the third Harbour
-    // Lights kick, the reticle on the top corner, the tally on the board.
-    startPenalty(state);
-    state.pen.taken = [
-      { team: 'HAR', result: 'goal' },
-      { team: 'TID', result: 'goal' },
-      { team: 'HAR', result: 'saved' },
-      { team: 'TID', result: 'miss' },
-    ];
-    state.pen.round = 3;
-    state.pen.turn = 'HAR';
-    state.score = { HAR: 1, TID: 1 };
-    // Reticle on the top corner for the frame.
-    state.pen.aim = { x: 1210, y: 338 };
-    state.players.forEach((p, i) => {
-      const list = p.team === 'HAR' ? staminaBase.HAR : staminaBase.TID;
-      const idx = state.players.filter((q) => q.team === p.team).indexOf(p);
-      p.stamina = list[idx];
-    });
-    state.freeze = true;
+  } else if (name === 'halftime') {
+    // The interval board: first-half numbers frozen, xG included, the
+    // clock at 00:00 with the break to come.
+    state.half = 1;
+    state.halftimeStats = {
+      score: { HAR: 1, TID: 0 },
+      stats: {
+        HAR: { passes: 17, passesOk: 14, shots: 5, onTarget: 3, goals: 1, possession: 41, tackles: 6, distance: 0 },
+        TID: { passes: 15, passesOk: 11, shots: 3, onTarget: 1, goals: 0, possession: 33, tackles: 5, distance: 0 },
+      },
+      xg: { HAR: 0.87, TID: 0.42 },
+    };
+    state.score = { HAR: 1, TID: 0 };
+    state.xg = { HAR: 0.87, TID: 0.42 };
+    setClock(state, 0);
+    state.screen = SCREENS.HALFTIME;
+  } else if (name === 'cup') {
+    // The bracket after both semis: Harbour Lights beat Foghorn 2–1,
+    // Tidebreak beat Pierhead 2–0 — the final is a derby.
+    startCup(state);
+    state.cup.semi1 = { home: 'HAR', away: 'FOG', homeScore: 2, awayScore: 1, played: true, winner: 'HAR', decidedBy: 'goals' };
+    state.cup.semi2 = { home: 'TID', away: 'PIE', homeScore: 2, awayScore: 0, played: true, winner: 'TID', decidedBy: 'goals' };
+    state.cup.final = { home: 'HAR', away: 'TID', homeScore: null, awayScore: null, played: false, winner: null, decidedBy: null };
+    state.cup.third = { home: 'FOG', away: 'PIE', homeScore: null, awayScore: null, played: false, winner: null, decidedBy: null };
+    state.screen = SCREENS.CUP;
   }
   state.freeze = true;
 }
 
 // ---- Headless autotest: a real match, driven by the real code ----
+// Kick-off, pass, goal, kick-off again, half time, second half, full time
+// with MOTM and xG, then a training ball, a full five-round shootout, and
+// a Harbor Cup semi-final into the final or third-place match.
 function runAutotest() {
   const checks = [];
   const ok = (name, cond) => checks.push({ name, ok: !!cond });
@@ -306,10 +304,10 @@ function runAutotest() {
   try {
     startMatch(state);
     ok('kickoff: screen PLAY', state.screen === SCREENS.PLAY);
-    ok('kickoff: clock 120', state.clock === MATCH_SECONDS);
+    ok('kickoff: clock 60 (first half)', state.clock === HALF_SECONDS);
     ok('kickoff: home MF has ball', ballCarrier(state)?.team === 'HAR');
     step(60);
-    ok('clock runs down in play', state.clock < MATCH_SECONDS && state.clock > 118);
+    ok('clock runs down in play', state.clock < HALF_SECONDS && state.clock > 58);
     // Pass: stage the ball with the controlled MF in the clear left half,
     // then pass to the FW; the pass must complete to a teammate.
     const mf = state.players.find((p) => p.team === 'HAR' && p.role === 'MF');
@@ -357,6 +355,18 @@ function runAutotest() {
       if (state.screen === SCREENS.PLAY) { restarted = true; break; }
     }
     ok('kickoff restarts after celebration', restarted);
+    // Half time: the clock running out in the first half freezes the
+    // interval board; the second half kicks off from it.
+    state.clock = 2;
+    for (let i = 0; i < 600; i++) {
+      updateMatch(state, DT, idle);
+      if (state.screen === SCREENS.HALFTIME) break;
+    }
+    ok('half time reached at 00:00 of the first half', state.screen === SCREENS.HALFTIME);
+    ok('half-time board froze the first-half numbers', !!state.halftimeStats && state.halftimeStats.score.HAR >= 1);
+    ok('half-time xG recorded', state.halftimeStats.xg.HAR > 0);
+    startSecondHalf(state);
+    ok('second half kicks off', state.screen === SCREENS.PLAY && state.half === 2 && state.clock === HALF_SECONDS);
     state.clock = 2;
     for (let i = 0; i < 600; i++) {
       updateMatch(state, DT, idle);
@@ -365,6 +375,7 @@ function runAutotest() {
     ok('full time reached at 00:00', state.screen === SCREENS.FULLTIME);
     ok('MVP computed', !!state.mvp);
     ok('stats recorded', state.stats.HAR.shots >= 1);
+    ok('live xG accumulated over the match', state.xg.HAR > 0);
     // Training mode: one ball must resolve.
     startTraining(state);
     ok('training starts', state.screen === SCREENS.TRAINING);
@@ -402,6 +413,26 @@ function runAutotest() {
     const penTid = state.pen.taken.filter((t) => t.team === 'TID' && t.result === 'goal').length;
     ok('penalty score matches the tally', state.score.HAR === penHar && state.score.TID === penTid);
     ok('penalty winner leads the tally', state.pen.winner === (penHar > penTid ? 'HAR' : 'TID'));
+    // Harbor Cup: bracket → semi-final (played) → final or third-place
+    // match → the cup is decided.
+    startCup(state);
+    ok('cup bracket opens', state.screen === SCREENS.CUP && !!state.cup);
+    let cupEntry = nextCupFixture(state);
+    ok('cup first tie is the semi-final', cupEntry?.kind === 'semi1');
+    startCupMatch(state, cupEntry);
+    ok('cup semi kicks off vs Foghorn', state.screen === SCREENS.PLAY && state.teamNames.TID === 'FOGHORN');
+    ok('cup semi fields seven a side', state.players.length === 14);
+    state.half = 2; state.clock = 2;
+    for (let i = 0; i < 600 && state.screen !== SCREENS.CUP; i++) updateMatch(state, DT, idle);
+    ok('cup semi result returns to the bracket', state.screen === SCREENS.CUP && state.cup.semi1.played);
+    ok('cup other semi simulated', state.cup.semi2.played);
+    cupEntry = nextCupFixture(state);
+    ok('cup next tie is final or third-place', !!cupEntry && (cupEntry.kind === 'final' || cupEntry.kind === 'third'));
+    startCupMatch(state, cupEntry);
+    state.half = 2; state.clock = 2;
+    for (let i = 0; i < 600 && state.screen !== SCREENS.CUP; i++) updateMatch(state, DT, idle);
+    ok('cup closes with a decided bracket', state.screen === SCREENS.CUP && state.cup.stage === 'done');
+    ok('cup champion named after the final, or third place played', !!state.cup.champion || state.cup.third.played);
   } catch (e) {
     checks.push({ name: `exception: ${e?.message ?? e}`, ok: false });
   }

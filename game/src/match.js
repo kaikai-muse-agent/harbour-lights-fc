@@ -1,6 +1,6 @@
 // The match machine: kickoff → play → goal → kickoff → full time, plus the
 // stats ledger and the MVP. The clock only runs while the ball is in play.
-import { MATCH_SECONDS, clamp, dist } from './config.js';
+import { MATCH_SECONDS, HALF_SECONDS, clamp, dist } from './config.js';
 import { SCREENS, setupTeams, resetBallToCentre, ballCarrier, keeperOf, teamOf } from './state.js';
 import { stepBall, dribbleBall } from './physics.js';
 import { crowdGoal } from './crowd.js';
@@ -9,10 +9,16 @@ import { updateShot, shootBall } from './shooting.js';
 import { assignSupportRuns, opponentAI, keeperAI, trapLooseBall } from './ai.js';
 import { movePlayer, switchControl, tryBurst } from './players.js';
 import { applyStamina } from './stamina.js';
+import { recordCupResult, cupTeamById } from './cup.js';
 
-export function startMatch(state) {
+export function startMatch(state, opts = {}) {
   state.score = { HAR: 0, TID: 0 };
-  state.clock = MATCH_SECONDS;
+  state.half = 1;
+  state.clock = HALF_SECONDS;
+  state.cupOpponent = opts.awayTeam ?? null;
+  state.xg = { HAR: 0, TID: 0 };
+  state.lastShotXg = null; state.lastShotXgTimer = 0;
+  state.halftimeStats = null;
   state.stats = {
     HAR: { passes: 0, passesOk: 0, shots: 0, onTarget: 0, goals: 0, possession: 0, tackles: 0, distance: 0 },
     TID: { passes: 0, passesOk: 0, shots: 0, onTarget: 0, goals: 0, possession: 0, tackles: 0, distance: 0 },
@@ -24,9 +30,18 @@ export function startMatch(state) {
   kickoff(state, 'HAR');
 }
 
+// A cup tie: Harbour Lights play the fixture for real, the other side in
+// the away slot wearing its own kit and name.
+export function startCupMatch(state, entry) {
+  const fixture = entry.fixture;
+  const oppId = fixture.home === 'HAR' ? fixture.away : fixture.home;
+  state.cupFixture = entry;
+  startMatch(state, { awayTeam: cupTeamById(oppId) });
+}
+
 export function kickoff(state, teamId) {
   resetBallToCentre(state);
-  setupTeams(state, state.formationIdx);
+  setupTeams(state, state.formationIdx, state.cupOpponent ?? undefined);
   const carrier = teamOf(state, teamId).find((p) => p.role === 'MF');
   carrier.hasBall = true;
   state.ball.loose = false;
@@ -38,8 +53,29 @@ export function kickoff(state, teamId) {
   state.goalScorer = null;
   state.goalTeam = null;
   if (teamId === 'HAR') switchControl(state, carrier);
-  state.message = teamId === 'HAR' ? 'Kick-off — Harbour Lights!' : 'Kick-off — Tidebreak!';
+  state.message = teamId === 'HAR'
+    ? 'Kick-off — Harbour Lights!'
+    : `Kick-off — ${state.teamNames.TID}!`;
   state.messageTimer = 1.6;
+}
+
+// Half time: freeze the first-half numbers for the interval board, then the
+// away side kick off the second half.
+export function endHalf(state) {
+  state.halftimeStats = {
+    score: { ...state.score },
+    stats: JSON.parse(JSON.stringify(state.stats)),
+    xg: { ...state.xg },
+  };
+  state.screen = SCREENS.HALFTIME;
+  state.audio?.whistle(false);
+  state.message = '';
+}
+
+export function startSecondHalf(state) {
+  state.half = 2;
+  state.clock = HALF_SECONDS;
+  kickoff(state, 'TID');
 }
 
 function registerGoal(state, teamId) {
@@ -76,10 +112,15 @@ export function updateMatch(state, dt, input) {
   }
   if (state.screen !== SCREENS.PLAY) return;
 
-  // Clock runs while the ball is live.
+  // Clock runs while the ball is live: 60 seconds a half, two halves.
   state.clock -= dt;
-  if (state.clock <= 0) { state.clock = 0; endMatch(state); return; }
+  if (state.clock <= 0) {
+    state.clock = 0;
+    if (state.half === 1) endHalf(state); else endMatch(state);
+    return;
+  }
   if (state.possTeam) state.stats[state.possTeam].possession += dt;
+  if (state.lastShotXgTimer > 0) state.lastShotXgTimer -= dt;
 
   const diff = state.difficulty;
 
@@ -164,10 +205,12 @@ function updateBallOnly(state, dt) {
 }
 
 export function endMatch(state) {
-  state.screen = SCREENS.FULLTIME;
   state.audio?.whistle(true);
   state.message = '';
   state.mvp = computeMVP(state);
+  // A cup tie hands its result to the bracket instead of the full-time sheet.
+  if (state.cupFixture) { recordCupResult(state); return; }
+  state.screen = SCREENS.FULLTIME;
 }
 
 export function computeMVP(state) {

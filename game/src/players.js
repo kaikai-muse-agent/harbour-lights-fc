@@ -54,9 +54,13 @@ export function drawPlayers(ctx, state) {
 }
 
 function drawPlayer(ctx, state, p) {
-  const team = p.team === 'HAR'
-    ? { kit: '#F2A007', trim: '#FFF3D6', shorts: '#1B2A4A' }
-    : { kit: '#12B5A5', trim: '#D8FFF8', shorts: '#0E2A33' };
+  // Each player's kit rides on the player, so a cup side wears its own
+  // colours in the away slot instead of Tidebreak teal.
+  const team = {
+    kit: p.kit ?? (p.team === 'HAR' ? '#F2A007' : '#12B5A5'),
+    trim: p.kitTrim ?? (p.team === 'HAR' ? '#FFF3D6' : '#D8FFF8'),
+    shorts: p.shorts ?? (p.team === 'HAR' ? '#1B2A4A' : '#0E2A33'),
+  };
   // Shadow.
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.beginPath(); ctx.ellipse(p.x, p.y + 10, 11, 4.5, 0, 0, Math.PI * 2); ctx.fill();

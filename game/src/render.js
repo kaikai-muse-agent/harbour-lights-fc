@@ -1,13 +1,15 @@
 // Everything the judge sees: the broadcast scoreboard and clock, pass arrows
 // and support-run dashes, stamina, the GOAL banner, tactics and full time.
 import { FORMATIONS, DIFFICULTIES, MODES, PITCH, GOAL_HALF, clamp, staminaTier } from './config.js';
-import { SCREENS, clockText, homePlayers, teamOf } from './state.js';
+import { SCREENS, clockText, halfText, homePlayers, teamOf } from './state.js';
 import { drawStands, drawPitch, drawRain, drawBall } from './pitch.js';
 import { drawPlayers } from './players.js';
 import { staminaBarColor } from './stamina.js';
 import { PEN_ROUNDS } from './penalty.js';
 import { drawConfetti } from './crowd.js';
 import { PALETTE as P } from './palette.js';
+import { fmtXg } from './xg.js';
+import { cupTeamName } from './cup.js';
 
 export function createRenderer(canvas) {
   const ctx = canvas.getContext('2d');
@@ -52,24 +54,28 @@ function drawGame(ctx, state) {
   }
   if (state.screen === SCREENS.GOAL) drawGoalBanner(ctx, state);
   if (state.screen === SCREENS.SELECT) drawSelect(ctx, state);
+  if (state.screen === SCREENS.HALFTIME) drawHalftime(ctx, state);
   if (state.screen === SCREENS.FULLTIME) drawFulltime(ctx, state);
   if (state.screen === SCREENS.PAUSED) drawTactics(ctx, state);
   if (state.screen === SCREENS.TRAINING) drawTrainingHud(ctx, state);
   if (state.screen === SCREENS.PENALTY) drawPenaltyHud(ctx, state);
+  if (state.screen === SCREENS.CUP) drawCup(ctx, state);
 }
 
-// ---- Scoreboard + clock (top centre, broadcast style) ----
+// ---- Scoreboard + clock + live xG (top centre, broadcast style) ----
 function drawScoreboard(ctx, state) {
   const x = 390, y = 6, w = 500, h = 58;
   panel(ctx, x, y, w, h);
+  const homeKit = state.players.find((p) => p.team === 'HAR')?.kit ?? P.amber;
+  const awayKit = state.players.find((p) => p.team === 'TID')?.kit ?? P.teal;
   ctx.textBaseline = 'middle';
   ctx.font = 'bold 17px system-ui, sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillStyle = P.amber;
-  ctx.fillText('HARBOUR LIGHTS', x + 168, y + 19);
+  ctx.fillStyle = homeKit;
+  ctx.fillText(state.teamNames.HAR, x + 168, y + 19);
   ctx.textAlign = 'left';
-  ctx.fillStyle = P.teal;
-  ctx.fillText('TIDEBREAK', x + 332, y + 19);
+  ctx.fillStyle = awayKit;
+  ctx.fillText(state.teamNames.TID, x + 332, y + 19);
   // Score digits.
   ctx.font = 'bold 26px system-ui, sans-serif';
   ctx.textAlign = 'center';
@@ -80,19 +86,39 @@ function drawScoreboard(ctx, state) {
   ctx.restore();
   ctx.fillStyle = '#9FB2CC'; ctx.fillText('–', x + 250, y + 20);
   ctx.fillStyle = '#FFFFFF'; ctx.fillText(String(state.score.TID), x + 282, y + 20);
-  // Clock on its own line so it never collides with the score.
-  // A shootout has no clock: the round takes its place.
+  // Clock on its own line so it never collides with the score, with the
+  // live xG on the left and the half on the right. A shootout has no
+  // clock: the round takes its place.
   ctx.font = 'bold 15px system-ui, sans-serif';
   if (state.screen === SCREENS.PENALTY && state.pen) {
     ctx.fillStyle = '#FFE08A';
+    ctx.textAlign = 'center';
     ctx.fillText(state.pen.round > 5 ? 'SUDDEN DEATH' : `ROUND ${state.pen.round} OF 5`, x + 250, y + 46);
   } else {
     ctx.fillStyle = state.clock <= 10 ? '#FF8A7A' : '#FFE08A';
+    ctx.textAlign = 'center';
     ctx.fillText(clockText(state), x + 250, y + 46);
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.fillStyle = '#9FB2CC';
+    ctx.textAlign = 'left';
+    ctx.fillText(`xG ${fmtXg(state.xg.HAR)} – ${fmtXg(state.xg.TID)}`, x + 12, y + 46);
+    ctx.textAlign = 'right';
+    ctx.fillText(halfText(state), x + w - 12, y + 46);
   }
   ctx.font = '11px system-ui, sans-serif';
   ctx.fillStyle = P.hudDim;
-  ctx.fillText(state.mode === 'training' ? 'TRAINING' : state.mode === 'penalty' ? 'PENALTY SHOOTOUT · LANTERN QUAY' : 'LANTERN QUAY · RAINY NIGHT DERBY', 640, y + h + 12);
+  ctx.textAlign = 'center';
+  const sub = state.mode === 'training' ? 'TRAINING'
+    : state.mode === 'penalty' ? 'PENALTY SHOOTOUT · LANTERN QUAY'
+    : state.mode === 'cup' ? 'HARBOR CUP · LANTERN QUAY'
+    : 'LANTERN QUAY · RAINY NIGHT DERBY';
+  ctx.fillText(sub, 640, y + h + 12);
+  // A shot's xG flashes under the board for a couple of seconds.
+  if (state.lastShotXg && state.lastShotXgTimer > 0) {
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.fillStyle = '#7EE2FF';
+    ctx.fillText(`${state.lastShotXg.by} — that shot was worth ${fmtXg(state.lastShotXg.value)} xG`, 640, y + h + 30);
+  }
 }
 
 // ---- Pass arrows, receiver ring, support-run dashes ----
@@ -184,7 +210,8 @@ function drawStaminaPanel(ctx, state) {
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillStyle = '#FFE08A'; ctx.font = 'bold 10px system-ui, sans-serif';
   ctx.fillText('STAMINA', x + 10, y + 21);
-  const cellW = (w - 78) / 10;
+  const cellW = (w - 78) / state.players.length;
+  const barW = Math.max(30, cellW - 34);
   state.players.forEach((p, i) => {
     const cx = x + 78 + i * cellW;
     if (p.controlled) {
@@ -192,14 +219,14 @@ function drawStaminaPanel(ctx, state) {
       ctx.strokeRect(cx - 4, y + 4, cellW - 4, h - 8);
     }
     const tier = staminaTier(p.stamina);
-    ctx.fillStyle = p.team === 'HAR' ? P.amber : P.teal;
+    ctx.fillStyle = p.kit ?? (p.team === 'HAR' ? P.amber : P.teal);
     ctx.font = 'bold 10px system-ui, sans-serif';
     ctx.fillText(`${p.num} ${(p.name.split(' ')[1] ?? p.name).toUpperCase()}`, cx, y + 12);
-    ctx.fillStyle = '#22314F'; ctx.fillRect(cx, y + 24, 78, 8);
+    ctx.fillStyle = '#22314F'; ctx.fillRect(cx, y + 24, barW, 8);
     ctx.fillStyle = staminaBarColor(p.stamina);
-    ctx.fillRect(cx, y + 24, 78 * clamp(p.stamina, 0, 100) / 100, 8);
+    ctx.fillRect(cx, y + 24, barW * clamp(p.stamina, 0, 100) / 100, 8);
     ctx.fillStyle = '#9FB2CC'; ctx.font = '9px system-ui, sans-serif';
-    ctx.fillText(tier.label, cx + 82, y + 28);
+    ctx.fillText(tier.label, cx + barW + 4, y + 28);
   });
 }
 
@@ -213,22 +240,24 @@ function drawHints(ctx, state) {
 }
 
 // ---- GOAL banner ----
+// Small and high: the ball in the net and the diving keeper by the goal
+// line stay in clear view underneath it, never hidden behind the banner.
 function drawGoalBanner(ctx, state) {
   ctx.fillStyle = 'rgba(8,12,22,0.45)'; ctx.fillRect(0, 0, 1280, 720);
   const scale = 1 + Math.max(0, state.goalTimer - 2.0) * 0.6;
   ctx.save();
-  ctx.translate(640, 300); ctx.scale(scale, scale);
+  ctx.translate(640, 196); ctx.scale(scale, scale);
   ctx.fillStyle = P.banner;
-  ctx.beginPath(); ctx.roundRect(-260, -52, 520, 104, 16); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(-185, -38, 370, 76, 14); ctx.fill();
   ctx.fillStyle = P.bannerText;
-  ctx.font = 'bold 64px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = 'bold 44px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText('GOAL!', 0, 2);
   ctx.restore();
   const scorer = state.goalScorer;
   ctx.fillStyle = '#FFFFFF'; ctx.font = 'bold 24px system-ui, sans-serif'; ctx.textAlign = 'center';
-  ctx.fillText(scorer ? `${scorer.name} scores for ${scorer.team === 'HAR' ? 'HARBOUR LIGHTS' : 'TIDEBREAK'}!` : 'A goal at Lantern Quay!', 640, 400);
+  ctx.fillText(scorer ? `${scorer.name} scores for ${scorer.team === 'HAR' ? 'HARBOUR LIGHTS' : state.teamNames.TID}!` : 'A goal at Lantern Quay!', 640, 268);
   ctx.fillStyle = '#FFE08A'; ctx.font = '17px system-ui, sans-serif';
-  ctx.fillText('The crowd is on its feet — confetti over the north stand.', 640, 432);
+  ctx.fillText('The crowd is on its feet — confetti over the north stand.', 640, 298);
 }
 
 // ---- Title screen ----
@@ -242,7 +271,7 @@ function drawTitle(ctx, state) {
   ctx.fillStyle = '#7EE2FF'; ctx.font = 'bold 30px system-ui, sans-serif';
   ctx.fillText('win the derby before the clock runs out', 640, 330);
   ctx.fillStyle = '#F4F7FF'; ctx.font = '19px system-ui, sans-serif';
-  ctx.fillText('5v5 · 3 formations · 10 named players · 3 modes · penalty shootout · support-run passing', 640, 380);
+  ctx.fillText('7v7 · two halves · 3 formations · 14 named players · 4 modes · Harbor Cup · live xG', 640, 380);
   ctx.fillStyle = '#FFD23E'; ctx.font = 'bold 22px system-ui, sans-serif';
   ctx.fillText(state.time % 1.6 < 0.8 ? 'PRESS ENTER — KICK OFF' : 'PRESS ENTER', 640, 450);
   ctx.fillStyle = 'rgba(244,247,255,0.8)'; ctx.font = '15px system-ui, sans-serif';
@@ -257,7 +286,7 @@ function drawSelect(ctx, state) {
   ctx.fillStyle = '#FFFFFF'; ctx.font = 'bold 34px system-ui, sans-serif';
   ctx.fillText('MATCH SETUP', 640, 84);
   const rows = [
-    { label: 'MODE', items: MODES.map((m) => m.name), sel: state.mode === 'quick' ? 0 : 1, y: 170 },
+    { label: 'MODE', items: MODES.map((m) => m.name), sel: MODES.findIndex((m) => m.id === state.mode), y: 170 },
     { label: 'FORMATION', items: FORMATIONS.map((f) => f.name), sel: state.formationIdx, y: 300 },
     { label: 'DIFFICULTY', items: DIFFICULTIES.map((d) => d.name), sel: state.difficultyIdx, y: 430 },
   ];
@@ -275,7 +304,7 @@ function drawSelect(ctx, state) {
       state.ui.push({ x, y: row.y - 30, w: wpx, h: 60, row: row.label, idx: i });
     });
   }
-  const mode = MODES[state.mode === 'quick' ? 0 : 1];
+  const mode = MODES.find((m) => m.id === state.mode) ?? MODES[0];
   const form = FORMATIONS[state.formationIdx];
   const diff = DIFFICULTIES[state.difficultyIdx];
   ctx.fillStyle = '#9FB2CC'; ctx.font = '15px system-ui, sans-serif';
@@ -296,32 +325,34 @@ function drawFulltime(ctx, state) {
   ctx.fillText('FULL TIME', 640, y + 40);
   const har = state.score.HAR, tid = state.score.TID;
   ctx.font = 'bold 44px system-ui, sans-serif';
-  ctx.fillStyle = P.amber; ctx.fillText(String(har), 560, y + 108);
+  ctx.fillStyle = state.players.find((p) => p.team === 'HAR')?.kit ?? P.amber; ctx.fillText(String(har), 560, y + 108);
   ctx.fillStyle = '#9FB2CC'; ctx.fillText('–', 640, y + 108);
-  ctx.fillStyle = P.teal; ctx.fillText(String(tid), 720, y + 108);
+  ctx.fillStyle = state.players.find((p) => p.team === 'TID')?.kit ?? P.teal; ctx.fillText(String(tid), 720, y + 108);
   ctx.font = 'bold 16px system-ui, sans-serif';
   ctx.fillStyle = '#F4F7FF';
-  ctx.fillText(har > tid ? 'HARBOUR LIGHTS WIN THE DERBY' : har < tid ? 'TIDEBREAK TAKE THE DERBY' : 'A RAINY NIGHT DRAW', 640, y + 158);
+  ctx.fillText(har > tid ? `${state.teamNames.HAR} WIN THE DERBY` : har < tid ? `${state.teamNames.TID} TAKE THE DERBY` : 'A RAINY NIGHT DRAW', 640, y + 158);
   // Stats table.
   const rows = [
     ['Passes', `${state.stats.HAR.passesOk}/${state.stats.HAR.passes}`, `${state.stats.TID.passesOk}/${state.stats.TID.passes}`],
     ['Shots (on target)', `${state.stats.HAR.shots} (${state.stats.HAR.onTarget})`, `${state.stats.TID.shots} (${state.stats.TID.onTarget})`],
+    ['Expected goals (xG)', fmtXg(state.xg.HAR), fmtXg(state.xg.TID)],
     ['Tackles', String(state.stats.HAR.tackles), String(state.stats.TID.tackles)],
     ['Possession', `${possessionPct(state, 'HAR')}%`, `${possessionPct(state, 'TID')}%`],
   ];
   ctx.font = '15px system-ui, sans-serif';
-  ctx.fillStyle = '#FFE08A'; ctx.fillText('HARBOUR LIGHTS', 470, y + 200);
-  ctx.fillText('TIDEBREAK', 810, y + 200);
+  ctx.fillStyle = '#FFE08A'; ctx.fillText(state.teamNames.HAR, 470, y + 200);
+  ctx.fillText(state.teamNames.TID, 810, y + 200);
   rows.forEach((r, i) => {
-    const ry = y + 232 + i * 34;
+    const ry = y + 232 + i * 30;
     ctx.fillStyle = '#9FB2CC'; ctx.fillText(r[0], 640, ry);
     ctx.fillStyle = '#F4F7FF'; ctx.fillText(r[1], 470, ry);
     ctx.fillText(r[2], 810, ry);
   });
-  // MVP.
+  // Man of the match: the award presentation — goals, assists and saves
+  // decide it, and the winner gets the star line.
   const mvp = state.mvp;
   ctx.fillStyle = '#FFD23E'; ctx.font = 'bold 17px system-ui, sans-serif';
-  ctx.fillText('PLAYER OF THE MATCH', 640, y + 392);
+  ctx.fillText('★  MAN OF THE MATCH  ★', 640, y + 392);
   if (mvp) {
     ctx.fillStyle = '#FFFFFF'; ctx.font = 'bold 22px system-ui, sans-serif';
     ctx.fillText(`${mvp.num} ${mvp.name} — ${mvp.role} · ${mvp.trait}`, 640, y + 424);
@@ -337,6 +368,103 @@ function possessionPct(state, teamId) {
   const total = state.stats.HAR.possession + state.stats.TID.possession;
   if (total < 1) return 50;
   return Math.round((state.stats[teamId].possession / total) * 100);
+}
+
+function halftimePossession(stats, teamId) {
+  const total = stats.HAR.possession + stats.TID.possession;
+  if (total < 1) return 50;
+  return Math.round((stats[teamId].possession / total) * 100);
+}
+
+// ---- Half-time board: the first half, frozen side by side, xG included ----
+function drawHalftime(ctx, state) {
+  ctx.fillStyle = 'rgba(8,12,22,0.78)'; ctx.fillRect(0, 0, 1280, 720);
+  const x = 290, y = 90, w = 700, h = 480;
+  panel(ctx, x, y, w, h);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FFFFFF'; ctx.font = 'bold 30px system-ui, sans-serif';
+  ctx.fillText('HALF TIME', 640, y + 40);
+  const hs = state.halftimeStats;
+  const har = hs ? hs.score.HAR : state.score.HAR;
+  const tid = hs ? hs.score.TID : state.score.TID;
+  ctx.font = 'bold 44px system-ui, sans-serif';
+  ctx.fillStyle = state.players.find((p) => p.team === 'HAR')?.kit ?? P.amber;
+  ctx.fillText(String(har), 560, y + 108);
+  ctx.fillStyle = '#9FB2CC'; ctx.fillText('–', 640, y + 108);
+  ctx.fillStyle = state.players.find((p) => p.team === 'TID')?.kit ?? P.teal;
+  ctx.fillText(String(tid), 720, y + 108);
+  const stats = hs ? hs.stats : state.stats;
+  const xg = hs ? hs.xg : state.xg;
+  const rows = [
+    ['Shots (on target)', `${stats.HAR.shots} (${stats.HAR.onTarget})`, `${stats.TID.shots} (${stats.TID.onTarget})`],
+    ['Expected goals (xG)', fmtXg(xg.HAR), fmtXg(xg.TID)],
+    ['Passes', `${stats.HAR.passesOk}/${stats.HAR.passes}`, `${stats.TID.passesOk}/${stats.TID.passes}`],
+    ['Possession', `${halftimePossession(stats, 'HAR')}%`, `${halftimePossession(stats, 'TID')}%`],
+    ['Tackles', String(stats.HAR.tackles), String(stats.TID.tackles)],
+  ];
+  ctx.font = '15px system-ui, sans-serif';
+  ctx.fillStyle = '#FFE08A'; ctx.fillText(state.teamNames.HAR, 470, y + 168);
+  ctx.fillText(state.teamNames.TID, 810, y + 168);
+  rows.forEach((r, i) => {
+    const ry = y + 200 + i * 32;
+    ctx.fillStyle = '#9FB2CC'; ctx.fillText(r[0], 640, ry);
+    ctx.fillStyle = '#F4F7FF'; ctx.fillText(r[1], 470, ry);
+    ctx.fillText(r[2], 810, ry);
+  });
+  ctx.fillStyle = '#9FB2CC'; ctx.font = '15px system-ui, sans-serif';
+  ctx.fillText(har > tid ? `${state.teamNames.HAR} lead at the break` : har < tid ? `${state.teamNames.TID} lead at the break` : 'Level at the break — everything to play for', 640, y + 392);
+  ctx.fillStyle = '#FFD23E'; ctx.font = 'bold 18px system-ui, sans-serif';
+  ctx.fillText('ENTER — second half · the away side kick off', 640, y + 424);
+}
+
+// ---- Harbor Cup bracket: semis, final, third-place match, champion ----
+function drawCup(ctx, state) {
+  const cup = state.cup;
+  ctx.fillStyle = 'rgba(8,12,22,0.78)'; ctx.fillRect(0, 0, 1280, 720);
+  const x = 190, y = 70, w = 900, h = 580;
+  panel(ctx, x, y, w, h);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FFFFFF'; ctx.font = 'bold 30px system-ui, sans-serif';
+  ctx.fillText('HARBOR CUP', 640, y + 40);
+  ctx.fillStyle = '#FFE08A'; ctx.font = '15px system-ui, sans-serif';
+  ctx.fillText('FOUR TEAMS · ONE RAINY NIGHT · LANTERN QUAY', 640, y + 70);
+  if (!cup) return;
+  const card = (fx, fy, fw, fh, label, f) => {
+    panel(ctx, fx, fy, fw, fh, 'rgba(10,18,32,0.82)');
+    ctx.fillStyle = '#FFE08A'; ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, fx + fw / 2, fy + 18);
+    const row = (teamId, score, ry, isWinner) => {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = isWinner ? '#FFD23E' : '#F4F7FF';
+      ctx.font = 'bold 17px system-ui, sans-serif';
+      ctx.fillText(teamId ? cupTeamName(teamId) : '—', fx + 16, ry);
+      if (score !== null && score !== undefined) {
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText(String(score), fx + fw - 16, ry);
+      }
+    };
+    row(f.home, f.homeScore, fy + 50, f.played && f.winner === f.home);
+    row(f.away, f.awayScore, fy + 80, f.played && f.winner === f.away);
+    if (f.played && f.decidedBy && f.decidedBy !== 'goals') {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#9FB2CC'; ctx.font = '12px system-ui, sans-serif';
+      ctx.fillText(`decided on ${f.decidedBy}`, fx + fw / 2, fy + fh - 14);
+    }
+  };
+  card(230, 190, 400, 120, 'SEMI-FINAL 1', cup.semi1);
+  card(650, 190, 400, 120, 'SEMI-FINAL 2', cup.semi2);
+  card(440, 340, 400, 120, 'FINAL', cup.final);
+  card(440, 480, 400, 110, 'THIRD-PLACE MATCH', cup.third);
+  ctx.textAlign = 'center';
+  if (cup.stage === 'done' && cup.champion) {
+    ctx.fillStyle = '#FFD23E'; ctx.font = 'bold 22px system-ui, sans-serif';
+    ctx.fillText(`★ ${cupTeamName(cup.champion)} LIFT THE HARBOR CUP ★`, 640, y + 552);
+  } else {
+    ctx.fillStyle = '#FFD23E'; ctx.font = 'bold 18px system-ui, sans-serif';
+    ctx.fillText(!cup.semi1.played ? 'ENTER — play the semi-final' : 'ENTER — play the next tie', 640, y + 552);
+  }
 }
 
 // ---- Tactics / pause screen: formation board + stamina + stats + settlement ----
@@ -366,13 +494,13 @@ function drawTactics(ctx, state) {
     ctx.fillStyle = '#F4F7FF'; ctx.font = '10px system-ui, sans-serif';
     ctx.fillText(p.name.split(' ')[1] ?? p.name, px, py + 24);
   });
-  // Stamina bars for all ten.
+  // Stamina bars for all fourteen.
   ctx.textAlign = 'left';
   ctx.fillStyle = '#FFE08A'; ctx.font = 'bold 14px system-ui, sans-serif';
   ctx.fillText('STAMINA', x + 500, y + 110);
   state.players.forEach((p, i) => {
-    const ry = y + 134 + i * 26;
-    ctx.fillStyle = p.team === 'HAR' ? P.amber : P.teal;
+    const ry = y + 130 + i * 20;
+    ctx.fillStyle = p.kit ?? (p.team === 'HAR' ? P.amber : P.teal);
     ctx.font = 'bold 12px system-ui, sans-serif';
     ctx.fillText(`${p.num} ${p.name}`, x + 500, ry);
     ctx.fillStyle = '#22314F'; ctx.fillRect(x + 640, ry - 5, 130, 9);
@@ -386,9 +514,12 @@ function drawTactics(ctx, state) {
   ctx.fillStyle = '#FFE08A'; ctx.font = 'bold 14px system-ui, sans-serif';
   ctx.fillText('MATCH SO FAR', 640, y + 424);
   ctx.fillStyle = '#F4F7FF'; ctx.font = '15px system-ui, sans-serif';
-  ctx.fillText(`Passes ${state.stats.HAR.passesOk}/${state.stats.HAR.passes} · Shots ${state.stats.HAR.shots} · Tackles ${state.stats.HAR.tackles} · Possession ${possessionPct(state, 'HAR')}%`, 640, y + 450);
+  ctx.fillText(`Passes ${state.stats.HAR.passesOk}/${state.stats.HAR.passes} · Shots ${state.stats.HAR.shots} · xG ${fmtXg(state.xg.HAR)} · Tackles ${state.stats.HAR.tackles} · Possession ${possessionPct(state, 'HAR')}%`, 640, y + 450);
   ctx.fillStyle = '#7CFFB2'; ctx.font = 'bold 16px system-ui, sans-serif';
-  ctx.fillText(`FULL TIME IF THE WHISTLE BLEW NOW — HARBOUR LIGHTS WIN ${state.score.HAR}–${state.score.TID}`, 640, y + 484);
+  const lead = state.score.HAR > state.score.TID ? `${state.teamNames.HAR} WIN ${state.score.HAR}–${state.score.TID}`
+    : state.score.HAR < state.score.TID ? `${state.teamNames.TID} WIN ${state.score.TID}–${state.score.HAR}`
+    : `LEVEL AT ${state.score.HAR}–${state.score.TID}`;
+  ctx.fillText(`FULL TIME IF THE WHISTLE BLEW NOW — ${lead}`, 640, y + 484);
   ctx.fillStyle = '#FFD23E'; ctx.font = 'bold 17px system-ui, sans-serif';
   ctx.fillText('P — resume · 1/2/3 — switch formation', 640, y + 524);
 }

@@ -4,6 +4,7 @@
 import { PITCH, GOAL_HALF, clamp, dist, staminaTier } from './config.js';
 import { keeperOf } from './state.js';
 import { kickBall } from './physics.js';
+import { recordShotXg } from './xg.js';
 
 export function shootBall(state, shooter, power, opts = {}) {
   const atk = shooter.team === 'HAR' ? 1 : -1;
@@ -22,6 +23,7 @@ export function shootBall(state, shooter, power, opts = {}) {
   state.ball.lastTouch = shooter;
   state.stats[shooter.team].shots++;
   state.stats[shooter.team].onTarget++;
+  recordShotXg(state, shooter);
   state.shot = { player: shooter, team: shooter.team, power, t: 0, curl: (state.rand() - 0.5) * 40 };
   kickBall(state, shooter.x, shooter.y, angle, speed, lift);
   state.audio?.shoot(power);

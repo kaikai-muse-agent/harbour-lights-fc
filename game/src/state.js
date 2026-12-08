@@ -4,13 +4,14 @@ import { MATCH_SECONDS, TEAMS, FORMATIONS, createRandom, clamp } from './config.
 
 export const SCREENS = {
   TITLE: 'title', SELECT: 'select', PLAY: 'play',
-  GOAL: 'goal', FULLTIME: 'fulltime', TRAINING: 'training', PAUSED: 'paused',
-  PENALTY: 'penalty',
+  GOAL: 'goal', HALFTIME: 'halftime', FULLTIME: 'fulltime', TRAINING: 'training', PAUSED: 'paused',
+  PENALTY: 'penalty', CUP: 'cup',
 };
 
 export function createPlayer(team, spec, x, y) {
   return {
     team: team.id, num: spec.num, name: spec.name, role: spec.role, trait: spec.trait,
+    kit: team.kit, kitTrim: team.kitTrim, shorts: team.shorts,
     x, y, vx: 0, vy: 0, speed: 132, stamina: 88, burstCd: 0, sprinting: false,
     controlled: false, hasBall: false, support: 'hold', supportTarget: null,
     dive: 0, diveX: 0, diveY: 0, celebrate: 0, tired: false, run: 0,
@@ -42,6 +43,11 @@ export function createState(seed) {
       HAR: { passes: 0, passesOk: 0, shots: 0, onTarget: 0, goals: 0, possession: 0, tackles: 0, distance: 0 },
       TID: { passes: 0, passesOk: 0, shots: 0, onTarget: 0, goals: 0, possession: 0, tackles: 0, distance: 0 },
     },
+    xg: { HAR: 0, TID: 0 },
+    lastShotXg: null, lastShotXgTimer: 0,
+    halftimeStats: null,
+    cup: null, cupFixture: null, cupOpponent: null,
+    teamNames: { HAR: 'HARBOUR LIGHTS', TID: 'TIDEBREAK' },
     assists: {},
     crowd: { energy: 0.25, wave: 0, waveX: 0, cheer: 0 },
     confetti: [],
@@ -68,10 +74,15 @@ export function createState(seed) {
 }
 
 // Place both teams by the chosen formation; home attacks right, away mirrors.
-export function setupTeams(state, formationIdx) {
+// The away slot can carry a cup side (Foghorn, Pierhead): it keeps the
+// cup side's names and kit but plays in the TID slot, so the score, stats
+// and keeper logic never need a third team id.
+export function setupTeams(state, formationIdx, awayTeam) {
   const form = FORMATIONS[formationIdx];
+  const awaySlot = { ...(awayTeam ?? TEAMS.TID), id: 'TID' };
+  state.teamNames = { HAR: TEAMS.HAR.short, TID: awaySlot.short };
   state.players = [];
-  for (const [teamId, team] of Object.entries(TEAMS)) {
+  for (const team of [TEAMS.HAR, awaySlot]) {
     const dir = team.attackDir;
     team.players.forEach((spec, i) => {
       const [fx, fy] = form.spots[i];
@@ -102,4 +113,7 @@ export function setClock(state, seconds) { state.clock = clamp(seconds, 0, MATCH
 export function clockText(state) {
   const s = Math.max(0, Math.ceil(state.clock));
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+export function halfText(state) {
+  return state.half === 1 ? '1ST HALF' : '2ND HALF';
 }
