@@ -6,7 +6,8 @@ import { PITCH, GOAL_HALF, BALL_R, clamp } from './config.js';
 export const BALL_FRICTION = 0.985; // per 1/60 s step, on wet turf
 export const BALL_STOP = 6; // px/s below which the ball is dead
 
-// Step the ball one tick. Returns 'goal-HAR' | 'goal-TID' | 'post' | null.
+// Step the ball one tick. Returns 'goal-HAR' | 'goal-TID' | 'corner-HAR' |
+// 'corner-TID' | 'post' | null.
 export function stepBall(state, dt, onEvent) {
   const b = state.ball;
   if (b.kickTimer > 0) b.kickTimer = Math.max(0, b.kickTimer - dt);
@@ -47,6 +48,14 @@ export function stepBall(state, dt, onEvent) {
       }
     }
     // Sidelines and dead-ball lines: bounce back in (arcade rules, no throw-ins).
+    // Except the dead-ball line outside the mouth: a ball that crosses it off
+    // a defender is a corner for the attacking side.
+    if (b.x + BALL_R >= PITCH.x + PITCH.w && Math.abs(b.y - cy) >= GOAL_HALF && b.vx > 0) {
+      if (b.lastTouch && b.lastTouch.team === 'TID') { event = 'corner-HAR'; break; }
+    }
+    if (b.x - BALL_R <= PITCH.x && Math.abs(b.y - cy) >= GOAL_HALF && b.vx < 0) {
+      if (b.lastTouch && b.lastTouch.team === 'HAR') { event = 'corner-TID'; break; }
+    }
     if (b.y - BALL_R < top) { b.y = top + BALL_R; b.vy = Math.abs(b.vy) * 0.6; }
     if (b.y + BALL_R > bottom) { b.y = bottom - BALL_R; b.vy = -Math.abs(b.vy) * 0.6; }
     if (b.x - BALL_R < PITCH.x - 26) { b.x = PITCH.x - 26 + BALL_R; b.vx = Math.abs(b.vx) * 0.5; }

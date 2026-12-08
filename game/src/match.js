@@ -10,6 +10,8 @@ import { assignSupportRuns, opponentAI, keeperAI, trapLooseBall } from './ai.js'
 import { movePlayer, switchControl, tryBurst } from './players.js';
 import { applyStamina } from './stamina.js';
 import { recordCupResult, cupTeamById } from './cup.js';
+import { awardCorner, updateSetPiece } from './setpieces.js';
+import { recordReplayFrame, snapshotReplay, updateReplay } from './replay.js';
 
 export function startMatch(state, opts = {}) {
   state.score = { HAR: 0, TID: 0 };
@@ -52,6 +54,9 @@ export function kickoff(state, teamId) {
   state.kickoffTimer = 0;
   state.goalScorer = null;
   state.goalTeam = null;
+  state.setPiece = null;
+  state.replay = null;
+  state.replayBuf = [];
   if (teamId === 'HAR') switchControl(state, carrier);
   state.message = teamId === 'HAR'
     ? 'Kick-off — Harbour Lights!'
@@ -67,6 +72,7 @@ export function endHalf(state) {
     stats: JSON.parse(JSON.stringify(state.stats)),
     xg: { ...state.xg },
   };
+  state.setPiece = null;
   state.screen = SCREENS.HALFTIME;
   state.audio?.whistle(false);
   state.message = '';
@@ -94,6 +100,7 @@ function registerGoal(state, teamId) {
     state.assists[state.lastPasser.name] = (state.assists[state.lastPasser.name] ?? 0) + 1;
   }
   state.lastPasser = null;
+  state.replay = snapshotReplay(state);
   state.screen = SCREENS.GOAL;
   state.goalTimer = 2.4;
   state.shot = null;
@@ -105,6 +112,22 @@ function registerGoal(state, teamId) {
 export function updateMatch(state, dt, input) {
   state.time += dt;
   if (state.screen === SCREENS.GOAL) {
+    // Celebration first, then the replay of the goal itself — a short strip
+    // of the live pitch, badged REPLAY, skippable with any key — then the
+    // restart. A goal with no strip (a staged frame) plays the old way.
+    if (state.replay && !state.replay.playing && !state.replay.done) {
+      state.goalTimer -= dt;
+      updateBallOnly(state, dt);
+      if (state.goalTimer <= 0) { state.replay.playing = true; state.replay.i = 0; }
+      return;
+    }
+    if (state.replay && state.replay.playing) {
+      if (updateReplay(state, dt, input) === 'done') {
+        state.replay.done = true;
+        kickoff(state, state.goalTeam === 'HAR' ? 'TID' : 'HAR');
+      }
+      return;
+    }
     state.goalTimer -= dt;
     updateBallOnly(state, dt);
     if (state.goalTimer <= 0) kickoff(state, state.goalTeam === 'HAR' ? 'TID' : 'HAR');
@@ -112,7 +135,8 @@ export function updateMatch(state, dt, input) {
   }
   if (state.screen !== SCREENS.PLAY) return;
 
-  // Clock runs while the ball is live: 60 seconds a half, two halves.
+  // Clock runs while the ball is live — and through a set piece, which is
+  // live play: 60 seconds a half, two halves.
   state.clock -= dt;
   if (state.clock <= 0) {
     state.clock = 0;
@@ -121,6 +145,16 @@ export function updateMatch(state, dt, input) {
   }
   if (state.possTeam) state.stats[state.possTeam].possession += dt;
   if (state.lastShotXgTimer > 0) state.lastShotXgTimer -= dt;
+
+  // A set piece freezes open play: the taker aims, the rest hold their
+  // marks, and the kick restarts the move. The strip keeps recording —
+  // a goal from a corner replays the corner too.
+  if (state.setPiece) {
+    recordReplayFrame(state);
+    updateSetPiece(state, dt, input);
+    for (const p of state.players) if (p.celebrate > 0) p.celebrate -= dt;
+    return;
+  }
 
   const diff = state.difficulty;
 
@@ -185,6 +219,8 @@ export function updateMatch(state, dt, input) {
     if (ev === 'goal-HAR') registerGoal(state, 'HAR');
     else if (ev === 'goal-TID') registerGoal(state, 'TID');
     else if (ev === 'post') state.audio?.bounce();
+    else if (ev === 'corner-HAR') awardCorner(state, 'HAR');
+    else if (ev === 'corner-TID') awardCorner(state, 'TID');
   }
   checkInterception(state);
   trapLooseBall(state);
@@ -195,6 +231,7 @@ export function updateMatch(state, dt, input) {
     if (p.celebrate > 0) p.celebrate -= dt;
     if (p.dive < 0) p.dive = 0;
   }
+  recordReplayFrame(state);
 }
 
 function updateBallOnly(state, dt) {
@@ -207,6 +244,7 @@ function updateBallOnly(state, dt) {
 export function endMatch(state) {
   state.audio?.whistle(true);
   state.message = '';
+  state.setPiece = null;
   state.mvp = computeMVP(state);
   // A cup tie hands its result to the bracket instead of the full-time sheet.
   if (state.cupFixture) { recordCupResult(state); return; }

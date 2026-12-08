@@ -3,6 +3,7 @@
 import { PITCH, clamp, dist } from './config.js';
 import { ballCarrier, keeperOf, teamOf } from './state.js';
 import { movePlayer, nearestToBall, switchControl } from './players.js';
+import { awardFreeKick } from './setpieces.js';
 
 // Off-ball teammates pick one of three support states every half second:
 // STRETCH (hold the width), DART (run in behind), DROP (come short for the ball).
@@ -110,7 +111,9 @@ export function opponentAI(state, dt, diff) {
 
 export function tryTackle(state, tackler, carrier) {
   // A tackle wins the ball cleanly about half the time; a mistimed one
-  // leaves the tackler behind for a second (the risk in pressing).
+  // leaves the tackler behind for a second (the risk in pressing). A
+  // mistimed tackle from behind is a foul: the whistle goes and the other
+  // side takes a free kick from the spot.
   const b = state.ball;
   if (state.rand() < 0.52) {
     carrier.hasBall = false;
@@ -123,6 +126,11 @@ export function tryTackle(state, tackler, carrier) {
   } else {
     tackler.vx *= -0.6; tackler.vy *= -0.6;
     tackler.x -= Math.sign(tackler.x - carrier.x) * 14;
+    const atk = carrier.team === 'HAR' ? 1 : -1;
+    const fromBehind = (tackler.x - carrier.x) * atk < 0;
+    if (fromBehind && !state.setPiece && state.rand() < 0.30) {
+      awardFreeKick(state, carrier.team, carrier.x, carrier.y, carrier);
+    }
   }
 }
 

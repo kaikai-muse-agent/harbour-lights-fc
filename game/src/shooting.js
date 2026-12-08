@@ -10,9 +10,12 @@ export function shootBall(state, shooter, power, opts = {}) {
   const atk = shooter.team === 'HAR' ? 1 : -1;
   const goalX = atk === 1 ? PITCH.x + PITCH.w : PITCH.x;
   const cy = PITCH.y + PITCH.h / 2;
-  // Aim at the far corner from the shooter, with a little error.
+  // Aim at the far corner from the shooter, with a little error — unless
+  // the kick already picked its spot (a free kick aimed by the taker).
   const farY = shooter.y < cy ? cy + GOAL_HALF * 0.75 : cy - GOAL_HALF * 0.75;
-  const aimY = clamp(farY + (state.rand() - 0.5) * 34, cy - GOAL_HALF + 6, cy + GOAL_HALF - 6);
+  const aimY = opts.aimY !== undefined
+    ? clamp(opts.aimY, cy - GOAL_HALF + 6, cy + GOAL_HALF - 6)
+    : clamp(farY + (state.rand() - 0.5) * 34, cy - GOAL_HALF + 6, cy + GOAL_HALF - 6);
   const angle = Math.atan2(aimY - shooter.y, goalX - shooter.x);
   const tier = staminaTier(shooter.stamina);
   const dGoal = dist(shooter.x, shooter.y, goalX, cy);

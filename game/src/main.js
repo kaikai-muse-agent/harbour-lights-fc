@@ -10,6 +10,7 @@ import { startMatch, updateMatch, startTraining, updateTraining, startSecondHalf
 import { startPenalty, updatePenalty } from './penalty.js';
 import { startCup, nextCupFixture } from './cup.js';
 import { switchControl, nearestToBall } from './players.js';
+import { tryTackle } from './ai.js';
 import { updateCrowd } from './crowd.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -143,6 +144,8 @@ function handleClick(pt) {
     return;
   }
   if (state.screen === SCREENS.PLAY) {
+    // A click during a set piece is the taker's aim, not a player switch.
+    if (state.setPiece) return;
     const next = nearestToBall(state, 'HAR', true);
     if (next) {
       let best = null, bd = 1e9;
@@ -213,7 +216,7 @@ function stageShot(name) {
     const ash = byName('Ash Corvin');
     ash.x = 1080; ash.y = 380; ash.celebrate = 2.1;
     state.goalScorer = ash; state.goalTeam = 'HAR';
-    state.ball.x = 1215; state.ball.y = 372; state.ball.vx = 0; state.ball.vy = 0; state.ball.z = 0;
+    state.ball.x = 1228; state.ball.y = 372; state.ball.vx = 0; state.ball.vy = 0; state.ball.z = 0;
     state.ball.loose = true; state.ball.lastTouch = ash;
     state.crowd.wave = 1.9; state.crowd.waveX = 300; state.crowd.cheer = 0.9; state.crowd.energy = 1;
     state.confetti = [];
@@ -262,37 +265,77 @@ function stageShot(name) {
     byName('Skye Fenwick').x = 820; byName('Skye Fenwick').y = 240;
     byName('Bram Tidewell').x = 1192; byName('Bram Tidewell').y = 390;
     switchControl(state, ivy);
-  } else if (name === 'halftime') {
-    // The interval board: first-half numbers frozen, xG included, the
-    // clock at 00:00 with the break to come.
-    state.half = 1;
-    state.halftimeStats = {
-      score: { HAR: 1, TID: 0 },
-      stats: {
-        HAR: { passes: 17, passesOk: 14, shots: 5, onTarget: 3, goals: 1, possession: 41, tackles: 6, distance: 0 },
-        TID: { passes: 15, passesOk: 11, shots: 3, onTarget: 1, goals: 0, possession: 33, tackles: 5, distance: 0 },
-      },
-      xg: { HAR: 0.87, TID: 0.42 },
-    };
-    state.score = { HAR: 1, TID: 0 };
-    state.xg = { HAR: 0.87, TID: 0.42 };
-    setClock(state, 0);
-    state.screen = SCREENS.HALFTIME;
-  } else if (name === 'cup') {
-    // The bracket after both semis: Harbour Lights beat Foghorn 2–1,
-    // Tidebreak beat Pierhead 2–0 — the final is a derby.
+  } else if (name === 'second') {
+    // The second half, live: Kai's shot is rising toward the Tidebreak goal
+    // — the keeper is already diving, Ash is following in. xG stays on the
+    // scoreboard; there is no interval board in this frame.
+    state.half = 2;
+    state.screen = SCREENS.PLAY;
+    const kai = byName('Kai Bramble');
+    kai.x = 1000; kai.y = 340; kai.hasBall = false;
+    state.ball.x = 1108; state.ball.y = 348; state.ball.vx = 720; state.ball.vy = -40;
+    state.ball.z = 26; state.ball.vz = 40; state.ball.loose = true; state.ball.lastTouch = kai;
+    state.shot = { player: kai, team: 'HAR', power: 0.9, t: 0.4, curl: 0 };
+    state.possTeam = 'HAR';
+    const ash = byName('Ash Corvin');
+    ash.x = 980; ash.y = 440; ash.support = 'dart'; ash.supportTarget = { x: 1120, y: 440 };
+    const finn = byName('Finn Marlowe');
+    finn.x = 830; finn.y = 210; finn.support = 'drop'; finn.supportTarget = { x: 770, y: 180 };
+    byName('Wren Alder').x = 820; byName('Wren Alder').y = 520;
+    byName('Ivy Sloane').x = 700; byName('Ivy Sloane').y = 560;
+    byName('Rook Halloway').x = 640; byName('Rook Halloway').y = 200;
+    byName('Moss Kade').x = 96; byName('Moss Kade').y = 390;
+    const keeper = byName('Bram Tidewell');
+    keeper.x = 1180; keeper.y = 420; keeper.dive = 0.4; keeper.diveX = 0; keeper.diveY = -50;
+    byName('Nia Kestrel').x = 880; byName('Nia Kestrel').y = 420;
+    byName('Tamsin Vale').x = 840; byName('Tamsin Vale').y = 560;
+    byName('Cole Barrow').x = 960; byName('Cole Barrow').y = 540;
+    byName('Orin Slade').x = 780; byName('Orin Slade').y = 420;
+    byName('Juno Pike').x = 740; byName('Juno Pike').y = 240;
+    byName('Skye Fenwick').x = 620; byName('Skye Fenwick').y = 300;
+    switchControl(state, kai);
+  } else if (name === 'cupfinal') {
+    // The Harbor Cup final, live: the semis are done — Harbour Lights beat
+    // Foghorn 2–1, Tidebreak beat Pierhead 2–0 — and the derby final is
+    // being played, not tabled. Kai has it on the right wing, Ash is
+    // darting into the box, and the cup reads in the scoreboard, not a
+    // bracket.
     startCup(state);
     state.cup.semi1 = { home: 'HAR', away: 'FOG', homeScore: 2, awayScore: 1, played: true, winner: 'HAR', decidedBy: 'goals' };
     state.cup.semi2 = { home: 'TID', away: 'PIE', homeScore: 2, awayScore: 0, played: true, winner: 'TID', decidedBy: 'goals' };
     state.cup.final = { home: 'HAR', away: 'TID', homeScore: null, awayScore: null, played: false, winner: null, decidedBy: null };
     state.cup.third = { home: 'FOG', away: 'PIE', homeScore: null, awayScore: null, played: false, winner: null, decidedBy: null };
-    state.screen = SCREENS.CUP;
+    state.cupFixture = { kind: 'final', fixture: state.cup.final };
+    state.half = 2;
+    state.screen = SCREENS.PLAY;
+    const kai = byName('Kai Bramble');
+    kai.x = 1010; kai.y = 300; kai.hasBall = true;
+    state.ball.x = 1027; state.ball.y = 300; state.ball.vx = 0; state.ball.vy = 0;
+    state.ball.loose = false; state.ball.lastTouch = kai;
+    state.possTeam = 'HAR';
+    const ash = byName('Ash Corvin');
+    ash.x = 860; ash.y = 310; ash.support = 'dart'; ash.supportTarget = { x: 1080, y: 310 };
+    const finn = byName('Finn Marlowe');
+    finn.x = 830; finn.y = 440; finn.support = 'drop'; finn.supportTarget = { x: 770, y: 480 };
+    byName('Wren Alder').x = 700; byName('Wren Alder').y = 560;
+    byName('Ivy Sloane').x = 620; byName('Ivy Sloane').y = 200;
+    byName('Rook Halloway').x = 560; byName('Rook Halloway').y = 480;
+    byName('Moss Kade').x = 96; byName('Moss Kade').y = 390;
+    byName('Bram Tidewell').x = 1150; byName('Bram Tidewell').y = 390;
+    byName('Nia Kestrel').x = 880; byName('Nia Kestrel').y = 180;
+    byName('Tamsin Vale').x = 860; byName('Tamsin Vale').y = 540;
+    byName('Cole Barrow').x = 940; byName('Cole Barrow').y = 200;
+    byName('Orin Slade').x = 760; byName('Orin Slade').y = 380;
+    byName('Juno Pike').x = 700; byName('Juno Pike').y = 300;
+    byName('Skye Fenwick').x = 640; byName('Skye Fenwick').y = 440;
+    switchControl(state, kai);
   }
   state.freeze = true;
 }
 
 // ---- Headless autotest: a real match, driven by the real code ----
-// Kick-off, pass, goal, kick-off again, half time, second half, full time
+// Kick-off, pass, goal, replay, kick-off again, a corner off a defender,
+// a free kick from a mistimed tackle, half time, second half, full time
 // with MOTM and xG, then a training ball, a full five-round shootout, and
 // a Harbor Cup semi-final into the final or third-place match.
 function runAutotest() {
@@ -349,12 +392,68 @@ function runAutotest() {
     }
     ok('shot scores a goal', goal);
     ok('goal screen names the scorer', state.goalScorer != null && state.score.HAR >= 1);
-    let restarted = false;
-    for (let i = 0; i < 300; i++) {
+    ok('goal replay froze the last seconds of play', !!state.replay && state.replay.frames.length > 30);
+    let replaying = false;
+    for (let i = 0; i < 220; i++) {
       updateMatch(state, DT, idle);
+      if (state.replay?.playing) { replaying = true; break; }
+    }
+    ok('goal replay plays after the celebration', replaying);
+    let restarted = false;
+    for (let i = 0; i < 120; i++) {
+      updateMatch(state, DT, i === 0 ? { ...idle, confirm: true } : idle);
       if (state.screen === SCREENS.PLAY) { restarted = true; break; }
     }
-    ok('kickoff restarts after celebration', restarted);
+    ok('replay skips to the restart on Enter', restarted);
+    // Set pieces, through the real loop. Corner: the ball crosses the right
+    // dead-ball line outside the mouth off a Tidebreak touch — the loop
+    // itself must award it, no staging shortcut.
+    const tideKeeper = state.players.find((p) => p.team === 'TID' && p.role === 'GK');
+    state.ball.x = 1190; state.ball.y = 200; state.ball.vx = 600; state.ball.vy = 0; state.ball.z = 0;
+    state.ball.loose = true; state.ball.lastTouch = tideKeeper; state.ball.kickTimer = 0;
+    state.players.forEach((p) => { p.hasBall = false; });
+    state.pass = null; state.shot = null; state.setPiece = null;
+    let cornered = false;
+    for (let i = 0; i < 120; i++) {
+      updateMatch(state, DT, idle);
+      if (state.setPiece?.kind === 'corner') { cornered = true; break; }
+    }
+    ok('corner awarded off a defender over the dead-ball line', cornered);
+    ok('corner taker is a Harbour Lights outfield player', state.setPiece?.team === 'HAR' && state.setPiece?.taker?.role !== 'GK');
+    ok('corner runners are in the box', state.players.filter((p) => p.team === 'HAR' && p.x > 1000 && p.y > 200 && p.y < 580).length >= 3);
+    let cornerTaken = false;
+    for (let i = 0; i < 120; i++) {
+      updateMatch(state, DT, i === 0 ? { ...idle, shootReleased: true } : idle);
+      if (!state.setPiece) {
+        updateMatch(state, DT, idle); // one live tick: the cross leaves the ground
+        cornerTaken = state.ball.z > 0 || Math.hypot(state.ball.vx, state.ball.vy) > 200;
+        break;
+      }
+    }
+    ok('corner cross is taken and play resumes', cornerTaken);
+    // Free kick: a mistimed tackle from behind is a foul — drive the real
+    // tackle code until the whistle goes.
+    const fw = state.players.find((p) => p.team === 'HAR' && p.role === 'FW');
+    const df = state.players.find((p) => p.team === 'TID' && p.role === 'DF');
+    let fouled = false;
+    for (let attempt = 0; attempt < 40 && !fouled; attempt++) {
+      fw.x = 800; fw.y = 390; fw.vx = 0; fw.vy = 0; fw.hasBall = true;
+      state.players.forEach((p) => { if (p !== fw) p.hasBall = false; });
+      state.ball.x = fw.x + 16; state.ball.y = fw.y; state.ball.vx = 0; state.ball.vy = 0;
+      state.ball.loose = false; state.ball.lastTouch = fw;
+      df.x = 782; df.y = 390; df.vx = 0; df.vy = 0;
+      state.setPiece = null; state.pass = null; state.shot = null;
+      tryTackle(state, df, fw);
+      if (state.setPiece?.kind === 'free') fouled = true;
+    }
+    ok('mistimed tackle from behind awards a free kick', fouled);
+    ok('free kick sets a defensive wall', fouled && (state.setPiece?.wall?.length ?? 0) >= 2);
+    let freeTaken = false;
+    for (let i = 0; i < 120; i++) {
+      updateMatch(state, DT, i === 0 ? { ...idle, shootReleased: true } : idle);
+      if (!state.setPiece) { freeTaken = Math.hypot(state.ball.vx, state.ball.vy) > 200; break; }
+    }
+    ok('free kick is taken and play resumes', freeTaken);
     // Half time: the clock running out in the first half freezes the
     // interval board; the second half kicks off from it.
     state.clock = 2;

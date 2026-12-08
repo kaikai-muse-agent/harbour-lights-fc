@@ -39,6 +39,9 @@ export function createState(seed) {
     kickoffTimer: 0,
     pass: null, // {from, to, t, total, lane:[x,y]} live pass, for arrows + trail
     shot: null, // {power, curl} live shot, for speed lines
+    setPiece: null, // {kind:'corner'|'free', team, taker, wall, aimX, aimY, timer}
+    replayBuf: [], // rolling strip of snapshots for the goal replay
+    replay: null, // {frames, i, playing, done} once a goal freezes the strip
     stats: {
       HAR: { passes: 0, passesOk: 0, shots: 0, onTarget: 0, goals: 0, possession: 0, tackles: 0, distance: 0 },
       TID: { passes: 0, passesOk: 0, shots: 0, onTarget: 0, goals: 0, possession: 0, tackles: 0, distance: 0 },

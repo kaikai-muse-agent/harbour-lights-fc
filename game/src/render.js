@@ -10,6 +10,7 @@ import { drawConfetti } from './crowd.js';
 import { PALETTE as P } from './palette.js';
 import { fmtXg } from './xg.js';
 import { cupTeamName } from './cup.js';
+import { replayFrame } from './replay.js';
 
 export function createRenderer(canvas) {
   const ctx = canvas.getContext('2d');
@@ -27,6 +28,12 @@ function drawGame(ctx, state) {
   ctx.fillStyle = P.night; ctx.fillRect(0, 0, 1280, 720);
   drawStands(ctx, state);
   drawPitch(ctx, state);
+  // A goal replay is the pitch played back, not a panel: the frozen strip
+  // stands in for the live players and ball, badged REPLAY.
+  if (state.replay && state.replay.playing) {
+    drawReplayView(ctx, state);
+    return;
+  }
   if (state.screen === SCREENS.TITLE) {
     drawPlayers(ctx, state);
     drawBall(ctx, state);
@@ -36,9 +43,10 @@ function drawGame(ctx, state) {
   }
   drawPlayers(ctx, state);
   drawBall(ctx, state);
-  if (state.screen === SCREENS.PLAY || state.screen === SCREENS.GOAL || state.screen === SCREENS.PAUSED) {
+  if ((state.screen === SCREENS.PLAY || state.screen === SCREENS.GOAL || state.screen === SCREENS.PAUSED) && !state.setPiece) {
     drawPassGuides(ctx, state);
   }
+  if (state.setPiece) drawSetPieceHud(ctx, state);
   drawConfetti(ctx, state);
   drawRain(ctx, state, 1 / 60);
   drawScoreboard(ctx, state);
@@ -110,11 +118,15 @@ function drawScoreboard(ctx, state) {
   ctx.textAlign = 'center';
   const sub = state.mode === 'training' ? 'TRAINING'
     : state.mode === 'penalty' ? 'PENALTY SHOOTOUT · LANTERN QUAY'
-    : state.mode === 'cup' ? 'HARBOR CUP · LANTERN QUAY'
+    : state.mode === 'cup'
+      ? (state.cupFixture?.kind === 'final' ? 'HARBOR CUP · FINAL · LANTERN QUAY'
+        : state.cupFixture?.kind === 'third' ? 'HARBOR CUP · THIRD-PLACE MATCH · LANTERN QUAY'
+        : 'HARBOR CUP · LANTERN QUAY')
     : 'LANTERN QUAY · RAINY NIGHT DERBY';
   ctx.fillText(sub, 640, y + h + 12);
-  // A shot's xG flashes under the board for a couple of seconds.
-  if (state.lastShotXg && state.lastShotXgTimer > 0) {
+  // A shot's xG flashes under the board for a couple of seconds — unless
+  // a set piece has taken the stage.
+  if (state.lastShotXg && state.lastShotXgTimer > 0 && !state.setPiece) {
     ctx.font = 'bold 13px system-ui, sans-serif';
     ctx.fillStyle = '#7EE2FF';
     ctx.fillText(`${state.lastShotXg.by} — that shot was worth ${fmtXg(state.lastShotXg.value)} xG`, 640, y + h + 30);
@@ -240,24 +252,78 @@ function drawHints(ctx, state) {
 }
 
 // ---- GOAL banner ----
-// Small and high: the ball in the net and the diving keeper by the goal
-// line stay in clear view underneath it, never hidden behind the banner.
+// A small pill in the top-left corner: the ball in the net and the diving
+// keeper by the goal line stay in clear view underneath it, never hidden
+// behind the banner, and the pitch is never dimmed for it.
 function drawGoalBanner(ctx, state) {
-  ctx.fillStyle = 'rgba(8,12,22,0.45)'; ctx.fillRect(0, 0, 1280, 720);
-  const scale = 1 + Math.max(0, state.goalTimer - 2.0) * 0.6;
-  ctx.save();
-  ctx.translate(640, 196); ctx.scale(scale, scale);
-  ctx.fillStyle = P.banner;
-  ctx.beginPath(); ctx.roundRect(-185, -38, 370, 76, 14); ctx.fill();
-  ctx.fillStyle = P.bannerText;
-  ctx.font = 'bold 44px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('GOAL!', 0, 2);
-  ctx.restore();
   const scorer = state.goalScorer;
-  ctx.fillStyle = '#FFFFFF'; ctx.font = 'bold 24px system-ui, sans-serif'; ctx.textAlign = 'center';
-  ctx.fillText(scorer ? `${scorer.name} scores for ${scorer.team === 'HAR' ? 'HARBOUR LIGHTS' : state.teamNames.TID}!` : 'A goal at Lantern Quay!', 640, 268);
-  ctx.fillStyle = '#FFE08A'; ctx.font = '17px system-ui, sans-serif';
-  ctx.fillText('The crowd is on its feet — confetti over the north stand.', 640, 298);
+  ctx.fillStyle = 'rgba(10,18,32,0.78)';
+  ctx.beginPath(); ctx.roundRect(16, 76, 252, 44, 10); ctx.fill();
+  ctx.strokeStyle = P.banner; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = P.banner;
+  ctx.beginPath(); ctx.arc(42, 98, 7, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 24px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('GOAL!', 58, 99);
+  ctx.fillStyle = '#FFFFFF'; ctx.font = 'bold 16px system-ui, sans-serif';
+  ctx.fillText(scorer ? `${scorer.name} scores for ${scorer.team === 'HAR' ? 'HARBOUR LIGHTS' : state.teamNames.TID}!` : 'A goal at Lantern Quay!', 16, 142);
+  ctx.fillStyle = '#FFE08A'; ctx.font = '14px system-ui, sans-serif';
+  ctx.fillText('The crowd is on its feet — confetti over the north stand.', 16, 164);
+}
+
+// ---- Goal replay view ----
+// The frozen strip, played back on the live pitch: the frame's players and
+// ball stand in for the live ones, the scoreboard and stamina stay live,
+// and a small REPLAY badge rides in the top-right corner.
+function drawReplayView(ctx, state) {
+  const frame = replayFrame(state);
+  if (!frame) return;
+  const view = { ...state, players: frame.players, ball: frame.ball };
+  drawPlayers(ctx, view);
+  drawBall(ctx, view);
+  drawRain(ctx, state, 1 / 60);
+  drawScoreboard(ctx, state);
+  drawStaminaPanel(ctx, state);
+  drawHints(ctx, state);
+  ctx.fillStyle = 'rgba(10,18,32,0.82)';
+  ctx.beginPath(); ctx.roundRect(1066, 76, 198, 40, 10); ctx.fill();
+  ctx.strokeStyle = '#FF5A4E'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#FF5A4E';
+  ctx.beginPath(); ctx.arc(1090, 96, 7, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 17px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('REPLAY', 1104, 97);
+  ctx.fillStyle = '#FFE08A'; ctx.font = '12px system-ui, sans-serif';
+  ctx.fillText('PRESS ANY KEY TO SKIP', 1066, 132);
+}
+
+// ---- Set-piece HUD ----
+// A slim tag under the scoreboard naming the dead ball and its keys, plus
+// a dashed aim line from the ball to the spot the taker picked.
+function drawSetPieceHud(ctx, state) {
+  const sp = state.setPiece;
+  if (!sp) return;
+  const b = state.ball;
+  ctx.setLineDash([8, 6]);
+  ctx.strokeStyle = 'rgba(255,210,62,0.85)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(sp.aimX, sp.aimY); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = '#FFD23E'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(sp.aimX, sp.aimY, 13, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = '#FFD23E';
+  ctx.beginPath(); ctx.arc(sp.aimX, sp.aimY, 4, 0, Math.PI * 2); ctx.fill();
+  const teamName = state.teamNames[sp.team];
+  const keys = sp.kind === 'corner'
+    ? 'UP/DOWN aim · J short corner · K cross it in'
+    : 'UP/DOWN or CLICK aim · J lay off · K shoot';
+  const label = `${sp.kind === 'corner' ? 'CORNER' : 'FREE KICK'} — ${teamName} · ${keys}`;
+  ctx.font = 'bold 14px system-ui, sans-serif';
+  const wpx = ctx.measureText(label).width + 28;
+  ctx.fillStyle = 'rgba(10,18,32,0.85)';
+  ctx.beginPath(); ctx.roundRect(640 - wpx / 2, 98, wpx, 28, 8); ctx.fill();
+  ctx.strokeStyle = P.banner; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = '#FFE08A'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(label, 640, 113);
 }
 
 // ---- Title screen ----
